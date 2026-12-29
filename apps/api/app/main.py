@@ -13,11 +13,20 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api.health import router as health_router
+from app.api.v1.router import api_v1_router
 from app.core.config import Settings, get_settings
+from app.core.guardrails.domain_validator import InvalidHostnameError
+from app.core.guardrails.ssrf import SSRFBlockedError
 from app.core.logging import configure_logging, correlation_id_ctx, get_logger
 from app.core.redis import create_redis_client
 from app.db.session import DatabaseSessionProvider, SqlAlchemyDbPinger, create_db_engine
 from app.schemas.health import ProblemDetail
+from app.services.exceptions import (
+    DomainAlreadyExistsError,
+    DomainNotFoundError,
+    DomainVerificationFailedError,
+    QuotaExceededError,
+)
 
 logger = get_logger(__name__)
 
@@ -37,6 +46,31 @@ def _http_status_phrase(status_code: int) -> str:
         return HTTPStatus(status_code).phrase
     except ValueError:
         return "HTTP Error"
+
+
+def _problem_response(
+    request: Request,
+    *,
+    status_code: int,
+    detail: str,
+    problem_type: str = "about:blank",
+    title: str | None = None,
+    headers: dict[str, str] | None = None,
+) -> JSONResponse:
+    request_id = getattr(request.state, "correlation_id", None)
+    problem = ProblemDetail(
+        type=problem_type,
+        title=title if title is not None else _http_status_phrase(status_code),
+        status=status_code,
+        detail=detail,
+        request_id=request_id if isinstance(request_id, str) else None,
+    )
+    return JSONResponse(
+        status_code=status_code,
+        content=problem.model_dump(),
+        media_type="application/problem+json",
+        headers=headers,
+    )
 
 
 @asynccontextmanager
@@ -104,39 +138,86 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def http_exception_handler(request: Request, exc: Exception) -> JSONResponse:
         if not isinstance(exc, StarletteHTTPException):
             raise exc
-        request_id = getattr(request.state, "correlation_id", None)
-        problem = ProblemDetail(
-            type="about:blank",
-            title=_http_status_phrase(exc.status_code),
-            status=exc.status_code,
-            detail=str(exc.detail),
-            request_id=request_id if isinstance(request_id, str) else None,
-        )
-        return JSONResponse(
+        return _problem_response(
+            request,
             status_code=exc.status_code,
-            content=problem.model_dump(),
-            media_type="application/problem+json",
-            headers=exc.headers,
+            detail=str(exc.detail),
+            headers=dict(exc.headers) if exc.headers else None,
+        )
+
+    async def invalid_hostname_handler(request: Request, exc: Exception) -> JSONResponse:
+        return _problem_response(
+            request,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            problem_type="urn:secscan:error:invalid-hostname",
+            title="Invalid Hostname",
+            detail=str(exc),
+        )
+
+    async def ssrf_blocked_handler(request: Request, exc: Exception) -> JSONResponse:
+        return _problem_response(
+            request,
+            status_code=status.HTTP_403_FORBIDDEN,
+            problem_type="urn:secscan:error:ssrf-blocked",
+            title="Target Blocked by SSRF Guardrail",
+            detail=str(exc),
+        )
+
+    async def quota_exceeded_handler(request: Request, exc: Exception) -> JSONResponse:
+        return _problem_response(
+            request,
+            status_code=status.HTTP_403_FORBIDDEN,
+            problem_type="urn:secscan:error:quota-exceeded",
+            title="Plan Quota Exceeded",
+            detail=str(exc),
+        )
+
+    async def domain_exists_handler(request: Request, exc: Exception) -> JSONResponse:
+        return _problem_response(
+            request,
+            status_code=status.HTTP_409_CONFLICT,
+            problem_type="urn:secscan:error:domain-already-exists",
+            title="Domain Already Exists",
+            detail=str(exc),
+        )
+
+    async def domain_not_found_handler(request: Request, exc: Exception) -> JSONResponse:
+        return _problem_response(
+            request,
+            status_code=status.HTTP_404_NOT_FOUND,
+            problem_type="urn:secscan:error:domain-not-found",
+            title="Domain Not Found",
+            detail=str(exc),
+        )
+
+    async def verification_failed_handler(request: Request, exc: Exception) -> JSONResponse:
+        return _problem_response(
+            request,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            problem_type="urn:secscan:error:domain-verification-failed",
+            title="Domain Verification Failed",
+            detail=str(exc),
         )
 
     async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
         logger.exception("unhandled_exception", error_type=type(exc).__name__)
-        request_id = getattr(request.state, "correlation_id", None)
-        problem = ProblemDetail(
-            type="about:blank",
-            title="Internal Server Error",
-            status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="An internal server error occurred.",
-            request_id=request_id if isinstance(request_id, str) else None,
-        )
-        return JSONResponse(
+        return _problem_response(
+            request,
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            content=problem.model_dump(),
-            media_type="application/problem+json",
+            title="Internal Server Error",
+            detail="An internal server error occurred.",
         )
 
     app.add_exception_handler(StarletteHTTPException, http_exception_handler)
+    app.add_exception_handler(InvalidHostnameError, invalid_hostname_handler)
+    app.add_exception_handler(SSRFBlockedError, ssrf_blocked_handler)
+    app.add_exception_handler(QuotaExceededError, quota_exceeded_handler)
+    app.add_exception_handler(DomainAlreadyExistsError, domain_exists_handler)
+    app.add_exception_handler(DomainNotFoundError, domain_not_found_handler)
+    app.add_exception_handler(DomainVerificationFailedError, verification_failed_handler)
     app.add_exception_handler(Exception, unhandled_exception_handler)
+
     app.include_router(health_router)
+    app.include_router(api_v1_router)
 
     return app
