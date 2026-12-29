@@ -16,6 +16,7 @@ class ReadyResponse(BaseModel):
 
     status: Literal["ready", "not_ready"]
     redis: Literal["ok", "unreachable"]
+    postgres: Literal["ok", "unreachable"]
 
 
 class ProblemDetail(BaseModel):

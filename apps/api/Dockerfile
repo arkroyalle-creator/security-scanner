@@ -19,7 +19,8 @@ RUN if [ "$INSTALL_DEV" = "true" ]; then \
         pip install -r requirements.txt; \
     fi
 
-COPY pyproject.toml ./
+COPY pyproject.toml alembic.ini ./
+COPY alembic ./alembic
 COPY app ./app
 
 RUN chown -R appuser:appuser /srv/api

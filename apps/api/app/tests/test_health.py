@@ -6,12 +6,13 @@ import uuid
 import httpx
 import pytest
 from fastapi import FastAPI
-from pydantic import RedisDsn, ValidationError
+from pydantic import PostgresDsn, RedisDsn, ValidationError
 from pydantic_settings import SettingsConfigDict
 from redis.exceptions import ConnectionError as RedisConnectionError
 
 from app.core.config import Settings
 from app.core.redis import AsyncRedisClient, get_redis
+from app.db.session import AsyncDbPinger, get_db_pinger
 from app.main import create_app
 
 
@@ -59,8 +60,16 @@ class FalsePingRedisStub:
         return None
 
 
+class HealthyDbStub:
+    """In-memory async PostgreSQL pinger stub returning healthy."""
+
+    async def ping(self, timeout_seconds: float) -> bool:
+        return True
+
+
 def _build_test_app(
     redis_stub: AsyncRedisClient,
+    db_stub: AsyncDbPinger | None = None,
     *,
     ping_timeout_seconds: float = 1.0,
 ) -> FastAPI:
@@ -68,11 +77,15 @@ def _build_test_app(
         env="test",
         app_name="SecScan",
         redis_url=RedisDsn("redis://localhost:6379/0"),
+        database_url=PostgresDsn("postgresql+asyncpg://secscan:test@localhost:5432/secscan"),
         log_level="WARNING",
         redis_ping_timeout_seconds=ping_timeout_seconds,
+        db_ping_timeout_seconds=ping_timeout_seconds,
     )
     app = create_app(settings=settings)
     app.dependency_overrides[get_redis] = lambda: redis_stub
+    resolved_db_stub = db_stub if db_stub is not None else HealthyDbStub()
+    app.dependency_overrides[get_db_pinger] = lambda: resolved_db_stub
     return app
 
 
@@ -102,44 +115,48 @@ async def test_healthz_replaces_unsafe_request_id_header() -> None:
     uuid.UUID(returned_id)
 
 
-async def test_readyz_happy_path_when_redis_is_healthy() -> None:
-    app = _build_test_app(HealthyRedisStub())
+async def test_readyz_happy_path_when_redis_and_postgres_are_healthy() -> None:
+    app = _build_test_app(HealthyRedisStub(), HealthyDbStub())
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
         response = await client.get("/readyz")
 
     assert response.status_code == 200
-    assert response.json() == {"status": "ready", "redis": "ok"}
+    assert response.json() == {"status": "ready", "redis": "ok", "postgres": "ok"}
 
 
 async def test_readyz_returns_503_when_redis_is_unreachable() -> None:
-    app = _build_test_app(UnreachableRedisStub())
+    app = _build_test_app(UnreachableRedisStub(), HealthyDbStub())
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
         response = await client.get("/readyz")
 
     assert response.status_code == 503
-    assert response.json() == {"status": "not_ready", "redis": "unreachable"}
+    assert response.json() == {"status": "not_ready", "redis": "unreachable", "postgres": "ok"}
 
 
 async def test_readyz_returns_503_when_redis_ping_times_out() -> None:
-    app = _build_test_app(SlowRedisStub(delay_seconds=0.5), ping_timeout_seconds=0.05)
+    app = _build_test_app(
+        SlowRedisStub(delay_seconds=0.5),
+        HealthyDbStub(),
+        ping_timeout_seconds=0.05,
+    )
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
         response = await client.get("/readyz")
 
     assert response.status_code == 503
-    assert response.json() == {"status": "not_ready", "redis": "unreachable"}
+    assert response.json() == {"status": "not_ready", "redis": "unreachable", "postgres": "ok"}
 
 
 async def test_readyz_returns_503_when_redis_ping_returns_false() -> None:
-    app = _build_test_app(FalsePingRedisStub())
+    app = _build_test_app(FalsePingRedisStub(), HealthyDbStub())
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
         response = await client.get("/readyz")
 
     assert response.status_code == 503
-    assert response.json() == {"status": "not_ready", "redis": "unreachable"}
+    assert response.json() == {"status": "not_ready", "redis": "unreachable", "postgres": "ok"}
 
 
 async def test_not_found_returns_rfc7807_problem_detail() -> None:
@@ -164,6 +181,7 @@ def test_settings_fail_fast_when_redis_url_missing(monkeypatch: pytest.MonkeyPat
         model_config = SettingsConfigDict(env_file=None, case_sensitive=False, extra="ignore")
 
     monkeypatch.delenv("REDIS_URL", raising=False)
+    monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://secscan:pw@postgres:5432/secscan")
     with pytest.raises(ValidationError):
         IsolatedSettings()
 
@@ -173,5 +191,28 @@ def test_settings_fail_fast_when_redis_url_invalid(monkeypatch: pytest.MonkeyPat
         model_config = SettingsConfigDict(env_file=None, case_sensitive=False, extra="ignore")
 
     monkeypatch.setenv("REDIS_URL", "http://not-a-redis-scheme:6379/0")
+    monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://secscan:pw@postgres:5432/secscan")
+    with pytest.raises(ValidationError):
+        IsolatedSettings()
+
+
+def test_settings_fail_fast_when_database_url_missing(monkeypatch: pytest.MonkeyPatch) -> None:
+    class IsolatedSettings(Settings):
+        model_config = SettingsConfigDict(env_file=None, case_sensitive=False, extra="ignore")
+
+    monkeypatch.setenv("REDIS_URL", "redis://redis:6379/0")
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    with pytest.raises(ValidationError):
+        IsolatedSettings()
+
+
+def test_settings_fail_fast_when_database_url_uses_sync_driver(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class IsolatedSettings(Settings):
+        model_config = SettingsConfigDict(env_file=None, case_sensitive=False, extra="ignore")
+
+    monkeypatch.setenv("REDIS_URL", "redis://redis:6379/0")
+    monkeypatch.setenv("DATABASE_URL", "postgresql://secscan:pw@postgres:5432/secscan")
     with pytest.raises(ValidationError):
         IsolatedSettings()

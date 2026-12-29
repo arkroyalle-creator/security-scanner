@@ -16,6 +16,7 @@ from app.api.health import router as health_router
 from app.core.config import Settings, get_settings
 from app.core.logging import configure_logging, correlation_id_ctx, get_logger
 from app.core.redis import create_redis_client
+from app.db.session import DatabaseSessionProvider, SqlAlchemyDbPinger, create_db_engine
 from app.schemas.health import ProblemDetail
 
 logger = get_logger(__name__)
@@ -42,12 +43,18 @@ def _http_status_phrase(status_code: int) -> str:
 async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings: Settings = app.state.settings
     redis_client = create_redis_client(settings)
+    db_engine = create_db_engine(settings)
+
     app.state.redis = redis_client
+    app.state.db = DatabaseSessionProvider(db_engine)
+    app.state.db_pinger = SqlAlchemyDbPinger(db_engine)
+
     logger.info("api_started", app_name=settings.app_name, env=settings.env)
     try:
         yield
     finally:
         await redis_client.aclose()
+        await db_engine.dispose()
         logger.info("api_stopped", app_name=settings.app_name, env=settings.env)
 
 

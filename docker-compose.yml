@@ -1,4 +1,19 @@
 services:
+  postgres:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-secscan}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-secscan_dev_password}
+      POSTGRES_DB: ${POSTGRES_DB:-secscan}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-secscan} -d ${POSTGRES_DB:-secscan}"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    networks: [backend-net]
+
   redis:
     image: redis:7-alpine
     command: ["redis-server", "--appendonly", "yes", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
@@ -16,6 +31,7 @@ services:
     env_file: .env
     ports: ["8000:8000"]
     depends_on:
+      postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
     networks: [frontend-net, backend-net]
 
@@ -25,4 +41,5 @@ networks:
     internal: true
 
 volumes:
+  pgdata:
   redis-data:
