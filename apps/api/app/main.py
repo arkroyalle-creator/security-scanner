@@ -9,6 +9,7 @@ from http import HTTPStatus
 
 import structlog
 from fastapi import FastAPI, Request, Response, status
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -157,6 +158,28 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
             structlog.contextvars.clear_contextvars()
             correlation_id_ctx.reset(token)
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=resolved_settings.cors_origins_list,
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=[
+            "Authorization",
+            "Content-Type",
+            "X-User-ID",
+            "X-Request-ID",
+            "Idempotency-Key",
+        ],
+        expose_headers=[
+            "X-Request-ID",
+            "X-RateLimit-Limit",
+            "X-RateLimit-Remaining",
+            "X-RateLimit-Reset",
+            "Retry-After",
+            "Content-Disposition",
+        ],
+    )
 
     async def http_exception_handler(request: Request, exc: Exception) -> JSONResponse:
         if not isinstance(exc, StarletteHTTPException):

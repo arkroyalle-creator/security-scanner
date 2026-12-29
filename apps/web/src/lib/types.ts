@@ -1,0 +1,242 @@
+export interface ProblemDetail {
+  type: string;
+  title: string;
+  status: number;
+  detail: string;
+  request_id: string | null;
+}
+
+export type CheckStatus = "pass" | "warn" | "fail";
+export type SecurityGrade = "A+" | "A" | "B" | "C" | "D" | "F";
+
+export interface TLSHealth {
+  tls_supported: boolean;
+  protocol_version: string | null;
+  days_until_expiry: number | null;
+  is_expired: boolean;
+  issuer_cn: string | null;
+  san_matches: boolean;
+  error: string | null;
+}
+
+export interface PassiveCheckItem {
+  check_id: string;
+  title: string;
+  status: CheckStatus;
+  weight: number;
+  earned: number;
+  detail: string;
+  recommendation: string;
+}
+
+export interface PublicInstantCheckResponse {
+  hostname: string;
+  score: number;
+  grade: SecurityGrade;
+  cached: boolean;
+  checked_at: string;
+  duration_ms: number;
+  tls: TLSHealth;
+  checks: PassiveCheckItem[];
+  cta_message: string;
+}
+
+export type ScanCadence = "manual" | "weekly" | "daily";
+
+export interface VerificationInstructions {
+  method: "dns_txt";
+  record_type: "TXT";
+  host: string;
+  value: string;
+}
+
+export interface DomainRecord {
+  id: string;
+  organization_id: string;
+  hostname: string;
+  verification_token: string;
+  verification_method: string;
+  is_verified: boolean;
+  verified_at: string | null;
+  verification_expires_at: string | null;
+  scan_cadence: string;
+  preferred_scan_hour_utc: number;
+  next_scan_at: string | null;
+  last_security_score: number | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DomainCreateResponse extends DomainRecord {
+  verification_instructions: VerificationInstructions;
+}
+
+export interface DomainListResponse {
+  items: DomainRecord[];
+  next_cursor: string | null;
+  limit: number;
+}
+
+export interface DomainVerifyResponse {
+  domain: DomainRecord;
+  verified: boolean;
+  method: "dns_txt";
+  checked_at: string;
+  resolved_ips: string[];
+}
+
+export type ScanStatus =
+  | "queued"
+  | "running"
+  | "completed"
+  | "partial"
+  | "failed"
+  | "cancelled";
+
+export interface FindingsSummary {
+  critical?: number;
+  high?: number;
+  medium?: number;
+  low?: number;
+  info?: number;
+  total?: number;
+  [key: string]: number | undefined;
+}
+
+export interface ScanJobRecord {
+  id: string;
+  organization_id: string;
+  domain_id: string;
+  trigger_type: string;
+  status: ScanStatus | string;
+  score: number | null;
+  findings_summary: FindingsSummary;
+  error_code: string | null;
+  error_message: string | null;
+  started_at: string | null;
+  completed_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ScanListResponse {
+  items: ScanJobRecord[];
+  next_cursor: string | null;
+  limit: number;
+}
+
+export type FindingSeverity = "critical" | "high" | "medium" | "low" | "info";
+export type FindingStatus =
+  | "open"
+  | "acknowledged"
+  | "fixed"
+  | "false_positive"
+  | "accepted_risk";
+export type TriageableFindingStatus =
+  | "open"
+  | "acknowledged"
+  | "false_positive"
+  | "accepted_risk";
+export type TriageSource =
+  | "ollama"
+  | "gemini"
+  | "cache"
+  | "deterministic_fallback";
+
+export interface AITriagePayload {
+  executive_summary: string;
+  business_risk: string;
+  false_positive_prob: number;
+  false_positive_reason: string;
+  remediation_steps: string[];
+  code_fix_snippet: string | null;
+  triage_source: TriageSource | string;
+  model_name: string;
+}
+
+export interface FindingEventRecord {
+  id: string;
+  organization_id: string;
+  finding_id: string;
+  scan_job_id: string | null;
+  event_type: string;
+  actor_user_id: string | null;
+  previous_status: string | null;
+  new_status: string | null;
+  note: string | null;
+  created_at: string;
+}
+
+export interface FindingRecord {
+  id: string;
+  organization_id: string;
+  domain_id: string;
+  asset_id: string | null;
+  first_scan_id: string | null;
+  last_scan_id: string | null;
+  fingerprint: string;
+  plugin_id: string;
+  title: string;
+  severity: FindingSeverity | string;
+  status: FindingStatus | string;
+  cvss_score: string | number | null;
+  cwe_id: string | null;
+  owasp_category: string | null;
+  evidence: Record<string, unknown>;
+  remediation_summary: string | null;
+  ai_triage: AITriagePayload | null;
+  first_seen_at: string;
+  last_seen_at: string;
+  resolved_at: string | null;
+}
+
+export interface DomainFindingsListResponse {
+  domain_id: string;
+  items: FindingRecord[];
+  next_cursor: string | null;
+  limit: number;
+}
+
+export interface FindingDetailResponse extends FindingRecord {
+  events: FindingEventRecord[];
+}
+
+export interface FindingTriageResponse {
+  finding: FindingRecord;
+  event: FindingEventRecord;
+}
+
+export interface ScanReportMeta {
+  id: string;
+  scan_job_id: string;
+  format: "pdf" | "json" | "csv";
+  sha256_hash: string;
+  file_size_bytes: number;
+  generated_at: string;
+  download_url: string;
+}
+
+export type ChannelType = "email" | "slack" | "discord" | "telegram" | "webhook";
+
+export interface NotificationChannelRecord {
+  id: string;
+  organization_id: string;
+  name: string;
+  channel_type: ChannelType | string;
+  min_severity: FindingSeverity | string;
+  is_enabled: boolean;
+  target_hint: string;
+  has_signing_secret: boolean;
+  created_at: string;
+}
+
+export interface NotificationChannelListResponse {
+  items: NotificationChannelRecord[];
+}
+
+export interface WorkspaceCredentials {
+  organizationId: string;
+  authMode: "bearer" | "dev_header";
+  bearerToken: string;
+  devUserId: string;
+}

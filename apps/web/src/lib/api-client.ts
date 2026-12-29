@@ -1,0 +1,431 @@
+import type {
+  ChannelType,
+  DomainCreateResponse,
+  DomainListResponse,
+  DomainVerifyResponse,
+  DomainFindingsListResponse,
+  FindingDetailResponse,
+  FindingSeverity,
+  FindingStatus,
+  FindingTriageResponse,
+  NotificationChannelListResponse,
+  NotificationChannelRecord,
+  ProblemDetail,
+  PublicInstantCheckResponse,
+  ScanCadence,
+  ScanJobRecord,
+  ScanListResponse,
+  ScanReportMeta,
+  TriageableFindingStatus,
+  WorkspaceCredentials,
+} from "./types";
+
+export const API_BASE_URL = (
+  process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000"
+).replace(/\/$/, "");
+
+export class ApiError extends Error {
+  readonly status: number;
+  readonly problem: ProblemDetail;
+  readonly retryAfterSeconds?: number;
+
+  constructor(
+    status: number,
+    problem: ProblemDetail,
+    retryAfterSeconds?: number,
+  ) {
+    super(problem.detail || problem.title || `HTTP ${status}`);
+    this.name = "ApiError";
+    this.status = status;
+    this.problem = problem;
+    this.retryAfterSeconds = retryAfterSeconds;
+  }
+}
+
+function buildAuthHeaders(creds: WorkspaceCredentials): Record<string, string> {
+  const headers: Record<string, string> = {};
+  if (creds.authMode === "bearer" && creds.bearerToken.trim()) {
+    headers["Authorization"] = `Bearer ${creds.bearerToken.trim()}`;
+  } else if (creds.authMode === "dev_header" && creds.devUserId.trim()) {
+    headers["X-User-ID"] = creds.devUserId.trim();
+  }
+  return headers;
+}
+
+async function parseApiError(response: Response): Promise<ApiError> {
+  const retryRaw = response.headers.get("Retry-After");
+  const parsedRetry =
+    retryRaw !== null && /^\d+$/.test(retryRaw.trim())
+      ? Number.parseInt(retryRaw.trim(), 10)
+      : undefined;
+
+  const requestId = response.headers.get("X-Request-ID");
+  let problem: ProblemDetail = {
+    type: "about:blank",
+    title: response.statusText || "Request Failed",
+    status: response.status,
+    detail: `Request failed with HTTP ${response.status}.`,
+    request_id: requestId,
+  };
+
+  try {
+    const contentType = response.headers.get("content-type") || "";
+    if (
+      contentType.includes("application/problem+json") ||
+      contentType.includes("application/json")
+    ) {
+      const body = (await response.json()) as Omit<
+        Partial<ProblemDetail>,
+        "detail"
+      > & {
+        detail?: unknown;
+      };
+      if (typeof body.detail === "string") {
+        problem = {
+          type: typeof body.type === "string" ? body.type : "about:blank",
+          title:
+            typeof body.title === "string"
+              ? body.title
+              : response.statusText || "Request Failed",
+          status:
+            typeof body.status === "number" ? body.status : response.status,
+          detail: body.detail,
+          request_id:
+            typeof body.request_id === "string" ? body.request_id : requestId,
+        };
+      } else if (Array.isArray(body.detail) && body.detail.length > 0) {
+        const first = body.detail[0] as { msg?: string; loc?: unknown[] };
+        const locStr = Array.isArray(first?.loc)
+          ? `${first.loc.join(".")}: `
+          : "";
+        problem = {
+          type: "urn:secscan:error:validation",
+          title: "Validation Error",
+          status: response.status,
+          detail: `${locStr}${first?.msg || "Invalid request payload."}`,
+          request_id: requestId,
+        };
+      }
+    }
+  } catch {
+    // Keep fallback RFC 7807 envelope if error response body cannot be parsed.
+  }
+
+  return new ApiError(response.status, problem, parsedRetry);
+}
+
+async function requestJson<T>(
+  path: string,
+  options: {
+    method?: "GET" | "POST" | "PATCH" | "DELETE";
+    creds?: WorkspaceCredentials;
+    body?: unknown;
+  } = {},
+): Promise<T> {
+  const { method = "GET", creds, body } = options;
+  const headers: Record<string, string> = {
+    Accept: "application/json",
+    ...(creds ? buildAuthHeaders(creds) : {}),
+  };
+  if (body !== undefined) {
+    headers["Content-Type"] = "application/json";
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}${path}`, {
+      method,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      cache: "no-store",
+    });
+  } catch (err) {
+    const message =
+      err instanceof Error
+        ? err.message
+        : "Unable to reach the SecScan API server.";
+    throw new ApiError(0, {
+      type: "urn:secscan:error:network",
+      title: "API Connection Failed",
+      status: 0,
+      detail: `Could not connect to ${API_BASE_URL} (${message}). Confirm the FastAPI service is running.`,
+      request_id: null,
+    });
+  }
+
+  if (!response.ok) {
+    throw await parseApiError(response);
+  }
+
+  if (response.status === 204) {
+    return undefined as T;
+  }
+
+  return (await response.json()) as T;
+}
+
+// ---------------------------------------------------------------------------
+// Public PLG Passive 5-Second Security Checker
+// ---------------------------------------------------------------------------
+
+export async function runPublicInstantCheck(
+  hostname: string,
+): Promise<PublicInstantCheckResponse> {
+  return requestJson<PublicInstantCheckResponse>(
+    "/api/v1/public/instant-check",
+    {
+      method: "POST",
+      body: { hostname },
+    },
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Domains & Ownership Verification
+// ---------------------------------------------------------------------------
+
+export async function listDomains(
+  creds: WorkspaceCredentials,
+): Promise<DomainListResponse> {
+  const orgId = encodeURIComponent(creds.organizationId.trim());
+  return requestJson<DomainListResponse>(`/api/v1/orgs/${orgId}/domains?limit=50`, {
+    creds,
+  });
+}
+
+export async function registerDomain(
+  creds: WorkspaceCredentials,
+  hostname: string,
+  scanCadence: ScanCadence = "weekly",
+): Promise<DomainCreateResponse> {
+  const orgId = encodeURIComponent(creds.organizationId.trim());
+  return requestJson<DomainCreateResponse>(`/api/v1/orgs/${orgId}/domains`, {
+    method: "POST",
+    creds,
+    body: { hostname, scan_cadence: scanCadence },
+  });
+}
+
+export async function verifyDomain(
+  creds: WorkspaceCredentials,
+  domainId: string,
+): Promise<DomainVerifyResponse> {
+  const orgId = encodeURIComponent(creds.organizationId.trim());
+  return requestJson<DomainVerifyResponse>(
+    `/api/v1/orgs/${orgId}/domains/${encodeURIComponent(domainId)}/verify`,
+    { method: "POST", creds },
+  );
+}
+
+export async function deleteDomain(
+  creds: WorkspaceCredentials,
+  domainId: string,
+): Promise<void> {
+  const orgId = encodeURIComponent(creds.organizationId.trim());
+  return requestJson<void>(
+    `/api/v1/orgs/${orgId}/domains/${encodeURIComponent(domainId)}`,
+    { method: "DELETE", creds },
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Scan Orchestration & Executive PDF Reports
+// ---------------------------------------------------------------------------
+
+export async function listScans(
+  creds: WorkspaceCredentials,
+  domainId?: string,
+): Promise<ScanListResponse> {
+  const orgId = encodeURIComponent(creds.organizationId.trim());
+  const params = new URLSearchParams({ limit: "30" });
+  if (domainId) {
+    params.set("domain_id", domainId);
+  }
+  return requestJson<ScanListResponse>(
+    `/api/v1/orgs/${orgId}/scans?${params.toString()}`,
+    { creds },
+  );
+}
+
+export async function triggerScan(
+  creds: WorkspaceCredentials,
+  domainId: string,
+): Promise<ScanJobRecord> {
+  const orgId = encodeURIComponent(creds.organizationId.trim());
+  return requestJson<ScanJobRecord>(`/api/v1/orgs/${orgId}/scans`, {
+    method: "POST",
+    creds,
+    body: { domain_id: domainId, trigger_type: "manual" },
+  });
+}
+
+export async function cancelScan(
+  creds: WorkspaceCredentials,
+  scanId: string,
+): Promise<ScanJobRecord> {
+  const orgId = encodeURIComponent(creds.organizationId.trim());
+  return requestJson<ScanJobRecord>(
+    `/api/v1/orgs/${orgId}/scans/${encodeURIComponent(scanId)}/cancel`,
+    { method: "POST", creds },
+  );
+}
+
+export async function getScanReportMeta(
+  creds: WorkspaceCredentials,
+  scanId: string,
+): Promise<ScanReportMeta> {
+  const orgId = encodeURIComponent(creds.organizationId.trim());
+  return requestJson<ScanReportMeta>(
+    `/api/v1/orgs/${orgId}/scans/${encodeURIComponent(scanId)}/report`,
+    { creds },
+  );
+}
+
+export async function downloadScanReportPdf(
+  creds: WorkspaceCredentials,
+  scanId: string,
+): Promise<{ blob: Blob; filename: string }> {
+  const orgId = encodeURIComponent(creds.organizationId.trim());
+  const headers: Record<string, string> = {
+    Accept: "application/pdf",
+    ...buildAuthHeaders(creds),
+  };
+
+  let response: Response;
+  try {
+    response = await fetch(
+      `${API_BASE_URL}/api/v1/orgs/${orgId}/scans/${encodeURIComponent(scanId)}/report.pdf`,
+      {
+        method: "GET",
+        headers,
+        cache: "no-store",
+      },
+    );
+  } catch (err) {
+    const message =
+      err instanceof Error ? err.message : "Network error while fetching PDF.";
+    throw new ApiError(0, {
+      type: "urn:secscan:error:network",
+      title: "Report Download Failed",
+      status: 0,
+      detail: message,
+      request_id: null,
+    });
+  }
+
+  if (!response.ok) {
+    throw await parseApiError(response);
+  }
+
+  const disposition = response.headers.get("Content-Disposition") || "";
+  const match = /filename="([^"]+)"/.exec(disposition);
+  const filename = match?.[1] || `secscan-report-${scanId}.pdf`;
+  const blob = await response.blob();
+  return { blob, filename };
+}
+
+// ---------------------------------------------------------------------------
+// Findings & Human Triage Workflow
+// ---------------------------------------------------------------------------
+
+export async function listDomainFindings(
+  creds: WorkspaceCredentials,
+  domainId: string,
+  filters: {
+    severity?: FindingSeverity | "";
+    status?: FindingStatus | "";
+  } = {},
+): Promise<DomainFindingsListResponse> {
+  const orgId = encodeURIComponent(creds.organizationId.trim());
+  const params = new URLSearchParams({ limit: "50" });
+  if (filters.severity) {
+    params.set("severity", filters.severity);
+  }
+  if (filters.status) {
+    params.set("status", filters.status);
+  }
+  return requestJson<DomainFindingsListResponse>(
+    `/api/v1/orgs/${orgId}/domains/${encodeURIComponent(domainId)}/findings?${params.toString()}`,
+    { creds },
+  );
+}
+
+export async function getFindingDetail(
+  creds: WorkspaceCredentials,
+  findingId: string,
+): Promise<FindingDetailResponse> {
+  const orgId = encodeURIComponent(creds.organizationId.trim());
+  return requestJson<FindingDetailResponse>(
+    `/api/v1/orgs/${orgId}/findings/${encodeURIComponent(findingId)}`,
+    { creds },
+  );
+}
+
+export async function triageFinding(
+  creds: WorkspaceCredentials,
+  findingId: string,
+  status: TriageableFindingStatus,
+  note?: string,
+): Promise<FindingTriageResponse> {
+  const orgId = encodeURIComponent(creds.organizationId.trim());
+  return requestJson<FindingTriageResponse>(
+    `/api/v1/orgs/${orgId}/findings/${encodeURIComponent(findingId)}`,
+    {
+      method: "PATCH",
+      creds,
+      body: {
+        status,
+        note: note?.trim() ? note.trim() : null,
+      },
+    },
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Encrypted Notification Channels
+// ---------------------------------------------------------------------------
+
+export async function listNotificationChannels(
+  creds: WorkspaceCredentials,
+): Promise<NotificationChannelListResponse> {
+  const orgId = encodeURIComponent(creds.organizationId.trim());
+  return requestJson<NotificationChannelListResponse>(
+    `/api/v1/orgs/${orgId}/notification-channels`,
+    { creds },
+  );
+}
+
+export async function createNotificationChannel(
+  creds: WorkspaceCredentials,
+  payload: {
+    name: string;
+    channel_type: ChannelType;
+    config: Record<string, string>;
+    min_severity: FindingSeverity;
+    is_enabled?: boolean;
+  },
+): Promise<NotificationChannelRecord> {
+  const orgId = encodeURIComponent(creds.organizationId.trim());
+  return requestJson<NotificationChannelRecord>(
+    `/api/v1/orgs/${orgId}/notification-channels`,
+    {
+      method: "POST",
+      creds,
+      body: {
+        ...payload,
+        is_enabled: payload.is_enabled ?? true,
+      },
+    },
+  );
+}
+
+export async function deleteNotificationChannel(
+  creds: WorkspaceCredentials,
+  channelId: string,
+): Promise<void> {
+  const orgId = encodeURIComponent(creds.organizationId.trim());
+  return requestJson<void>(
+    `/api/v1/orgs/${orgId}/notification-channels/${encodeURIComponent(channelId)}`,
+    { method: "DELETE", creds },
+  );
+}

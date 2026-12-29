@@ -220,3 +220,53 @@ def test_settings_fail_fast_when_database_url_uses_sync_driver(
     monkeypatch.setenv("DATABASE_URL", "postgresql://secscan:pw@postgres:5432/secscan")
     with pytest.raises(ValidationError):
         IsolatedSettings()
+
+
+async def test_cors_preflight_allows_configured_origin_and_rejects_unknown_origin() -> None:
+    app = _build_test_app(HealthyRedisStub())
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        allowed = await client.options(
+            "/api/v1/public/instant-check",
+            headers={
+                "Origin": "http://localhost:3000",
+                "Access-Control-Request-Method": "POST",
+                "Access-Control-Request-Headers": "Content-Type, Authorization, X-User-ID",
+            },
+        )
+        rejected = await client.options(
+            "/api/v1/public/instant-check",
+            headers={
+                "Origin": "https://evil.attacker.example",
+                "Access-Control-Request-Method": "POST",
+            },
+        )
+
+    assert allowed.status_code == 200
+    assert allowed.headers.get("access-control-allow-origin") == "http://localhost:3000"
+    assert allowed.headers.get("access-control-allow-credentials") == "true"
+
+    assert rejected.status_code == 400
+    assert "access-control-allow-origin" not in rejected.headers
+
+
+def test_settings_fail_fast_when_cors_wildcard_in_production(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class IsolatedSettings(Settings):
+        model_config = SettingsConfigDict(env_file=None, case_sensitive=False, extra="ignore")
+
+    monkeypatch.setenv("ENV", "production")
+    monkeypatch.setenv("REDIS_URL", "redis://redis:6379/0")
+    monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://secscan:pw@postgres:5432/secscan")
+    monkeypatch.setenv("SUPABASE_JWKS_URL", "https://auth.example.test/.well-known/jwks.json")
+    monkeypatch.setenv("SUPABASE_JWT_ISSUER", "https://auth.example.test/auth/v1")
+    monkeypatch.setenv("IP_HASH_SALT", "prod-unique-random-salt-0123456789")
+    monkeypatch.setenv(
+        "CHANNEL_ENCRYPTION_KEY",
+        "dGVzdC1zdWl0ZS0zMi1ieXRlLWFlczI1Ni1rZXktMDE=",
+    )
+    monkeypatch.setenv("CORS_ORIGINS", "https://app.secscan.io,*")
+
+    with pytest.raises(ValidationError, match="Wildcard"):
+        IsolatedSettings()

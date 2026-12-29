@@ -49,6 +49,18 @@ class Settings(BaseSettings):
     channel_encryption_key: str = Field(default=_DEFAULT_DEV_CHANNEL_ENCRYPTION_KEY)
     reports_dir: str = "/var/lib/secscan/reports"
 
+    # Strict CORS Origin Allowlist
+    cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
+
+    @property
+    def cors_origins_list(self) -> list[str]:
+        """Parsed list of normalized CORS origins."""
+        return [
+            origin.strip().rstrip("/")
+            for origin in self.cors_origins.split(",")
+            if origin.strip()
+        ]
+
     @field_validator("supabase_jwks_url", "supabase_jwt_issuer", mode="before")
     @classmethod
     def _empty_str_to_none(cls, value: object) -> object:
@@ -76,11 +88,30 @@ class Settings(BaseSettings):
             raise ValueError(str(exc)) from exc
         return value.strip()
 
+    @field_validator("cors_origins")
+    @classmethod
+    def validate_cors_origins_format(cls, value: str) -> str:
+        """Ensure every configured CORS origin is '*' or a valid http(s) origin."""
+        origins = [item.strip().rstrip("/") for item in value.split(",") if item.strip()]
+        for origin in origins:
+            if origin == "*":
+                continue
+            if not origin.startswith(("http://", "https://")):
+                raise ValueError(
+                    f"CORS_ORIGINS entry {origin!r} must start with 'http://' or 'https://'",
+                )
+        return value
+
     @model_validator(mode="after")
     def validate_security_invariants(self) -> "Settings":
-        """Fail fast on insecure auth/crypto settings outside development."""
+        """Fail fast on insecure auth/crypto/CORS settings outside development."""
         if self.jwt_dev_bypass and self.env != "development":
             raise ValueError("JWT_DEV_BYPASS=True is strictly forbidden outside ENV=development")
+
+        if self.env != "development" and "*" in self.cors_origins_list:
+            raise ValueError(
+                "Wildcard '*' in CORS_ORIGINS is strictly forbidden outside development",
+            )
 
         if self.supabase_jwks_url is not None and not self.supabase_jwks_url.startswith(
             ("https://", "http://")
