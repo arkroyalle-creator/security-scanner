@@ -39,6 +39,21 @@ _HSTS_MAX_AGE_RE = re.compile(r"(?i)max-age\s*=\s*(\d+)")
 _SERVER_VERSION_RE = re.compile(r"/\d")
 _MIN_STRONG_HSTS_SECONDS = 15_552_000  # 180 days
 _TLS_WARN_DAYS = 14
+_WAF_SERVER_INDICATORS = ("cloudflare", "akamai", "imperva", "incapsula", "ddos-guard")
+_SENSITIVE_COOKIE_KEYWORDS = (
+    "session",
+    "sess",
+    "sid",
+    "token",
+    "jwt",
+    "auth",
+    "csrf",
+    "xsrf",
+    "phpsessid",
+    "jsessionid",
+    "aspsessionid",
+    "connect.sid",
+)
 
 
 @dataclass(frozen=True)
@@ -326,6 +341,23 @@ def _get_header_values(headers: tuple[tuple[str, str], ...], name: str) -> list[
     return [value for key, value in headers if key.lower() == lower_name]
 
 
+def _is_waf_bot_challenge(http_response: HTTPProbeResponse | None) -> bool:
+    """Detect common Cloudflare/Akamai/Imperva HTTP 403/503 bot-challenge pages."""
+    if http_response is None or http_response.status_code not in {403, 503}:
+        return False
+    headers = http_response.headers
+    if _get_header_values(headers, "cf-mitigated"):
+        return True
+    server_vals = " ".join(_get_header_values(headers, "server")).lower()
+    return any(indicator in server_vals for indicator in _WAF_SERVER_INDICATORS)
+
+
+def _is_sensitive_cookie_name(cookie_name: str) -> bool:
+    """Identify auth/session/token cookies requiring HttpOnly (avoids UI preference FPs)."""
+    lower = cookie_name.lower()
+    return any(keyword in lower for keyword in _SENSITIVE_COOKIE_KEYWORDS)
+
+
 def _has_unsafe_csp_directives(csp_value: str) -> bool:
     directives: dict[str, str] = {}
     for raw_part in csp_value.split(";"):
@@ -351,23 +383,49 @@ def _evaluate_checks(
     tls_result: TLSInspectionResult,
 ) -> list[PassiveCheckItem]:
     headers = http_response.headers if http_response is not None else ()
+    waf_challenge = _is_waf_bot_challenge(http_response)
+    waf_warning_note = (
+        f"Target returned HTTP {http_response.status_code} WAF bot-challenge; "
+        "header checks may be incomplete."
+        if waf_challenge and http_response is not None
+        else ""
+    )
     checks: list[PassiveCheckItem] = []
 
     # 1. https_enforced (weight 20)
     if http_response is not None and http_response.final_scheme == "https":
-        checks.append(
-            PassiveCheckItem(
-                check_id="https_enforced",
-                title="HTTPS Enforced",
-                status="pass",
-                weight=20,
-                earned=20,
-                detail=redact_text(
-                    f"Target served over HTTPS (HTTP {http_response.status_code}).",
-                ),
-                recommendation="Keep HTTPS enforced across all apex and subdomain endpoints.",
+        if waf_challenge:
+            checks.append(
+                PassiveCheckItem(
+                    check_id="https_enforced",
+                    title="HTTPS Enforced",
+                    status="warn",
+                    weight=20,
+                    earned=15,
+                    detail=redact_text(
+                        f"Target served over HTTPS (HTTP {http_response.status_code}). "
+                        f"{waf_warning_note}",
+                    ),
+                    recommendation=(
+                        "HTTPS is active, but an edge WAF challenge intercepted the passive "
+                        "probe; run an authorized scan or allowlist SecScan for full coverage."
+                    ),
+                )
             )
-        )
+        else:
+            checks.append(
+                PassiveCheckItem(
+                    check_id="https_enforced",
+                    title="HTTPS Enforced",
+                    status="pass",
+                    weight=20,
+                    earned=20,
+                    detail=redact_text(
+                        f"Target served over HTTPS (HTTP {http_response.status_code}).",
+                    ),
+                    recommendation="Keep HTTPS enforced across all apex and subdomain endpoints.",
+                )
+            )
     else:
         detail_msg = (
             "Target responded only over unencrypted HTTP."
@@ -507,10 +565,14 @@ def _evaluate_checks(
             PassiveCheckItem(
                 check_id="hsts",
                 title="HTTP Strict Transport Security (HSTS)",
-                status="fail",
+                status="warn" if waf_challenge else "fail",
                 weight=15,
-                earned=0,
-                detail="Strict-Transport-Security header is missing.",
+                earned=8 if waf_challenge else 0,
+                detail=redact_text(
+                    f"Strict-Transport-Security header not observed. {waf_warning_note}"
+                    if waf_challenge
+                    else "Strict-Transport-Security header is missing.",
+                ),
                 recommendation=(
                     "Add Strict-Transport-Security: max-age=31536000; includeSubDomains."
                 ),
@@ -555,10 +617,14 @@ def _evaluate_checks(
             PassiveCheckItem(
                 check_id="csp",
                 title="Content Security Policy (CSP)",
-                status="fail",
+                status="warn" if waf_challenge else "fail",
                 weight=15,
-                earned=0,
-                detail="Content-Security-Policy header is missing.",
+                earned=8 if waf_challenge else 0,
+                detail=redact_text(
+                    f"Content-Security-Policy header not observed. {waf_warning_note}"
+                    if waf_challenge
+                    else "Content-Security-Policy header is missing.",
+                ),
                 recommendation=(
                     "Deploy a Content-Security-Policy restricting script, object, "
                     "and frame sources."
@@ -585,10 +651,14 @@ def _evaluate_checks(
             PassiveCheckItem(
                 check_id="x_content_type_options",
                 title="MIME Sniffing Protection",
-                status="fail",
+                status="warn" if waf_challenge else "fail",
                 weight=10,
-                earned=0,
-                detail="X-Content-Type-Options: nosniff header is missing.",
+                earned=5 if waf_challenge else 0,
+                detail=redact_text(
+                    f"X-Content-Type-Options: nosniff not observed. {waf_warning_note}"
+                    if waf_challenge
+                    else "X-Content-Type-Options: nosniff header is missing.",
+                ),
                 recommendation="Add X-Content-Type-Options: nosniff to prevent MIME confusion.",
             )
         )
@@ -619,10 +689,14 @@ def _evaluate_checks(
             PassiveCheckItem(
                 check_id="clickjacking_protection",
                 title="Clickjacking Protection",
-                status="fail",
+                status="warn" if waf_challenge else "fail",
                 weight=10,
-                earned=0,
-                detail="Neither X-Frame-Options nor CSP frame-ancestors is configured.",
+                earned=5 if waf_challenge else 0,
+                detail=redact_text(
+                    f"Clickjacking protection headers not observed. {waf_warning_note}"
+                    if waf_challenge
+                    else "Neither X-Frame-Options nor CSP frame-ancestors is configured.",
+                ),
                 recommendation="Add X-Frame-Options: DENY and CSP frame-ancestors 'none'.",
             )
         )
@@ -655,10 +729,14 @@ def _evaluate_checks(
             PassiveCheckItem(
                 check_id="referrer_and_permissions_policy",
                 title="Referrer & Permissions Policy",
-                status="fail",
+                status="warn" if waf_challenge else "fail",
                 weight=5,
-                earned=0,
-                detail="Both Referrer-Policy and Permissions-Policy headers are missing.",
+                earned=3 if waf_challenge else 0,
+                detail=redact_text(
+                    f"Privacy policy headers not observed. {waf_warning_note}"
+                    if waf_challenge
+                    else "Both Referrer-Policy and Permissions-Policy headers are missing.",
+                ),
                 recommendation=(
                     "Set Referrer-Policy: strict-origin-when-cross-origin and a "
                     "least-privilege Permissions-Policy."
@@ -688,9 +766,11 @@ def _evaluate_checks(
         cookie_name = redact_text(parts[0].split("=", 1)[0].strip() or "unnamed", max_length=64)
         lower_attrs = {attr.split("=", 1)[0].strip().lower() for attr in parts[1:]}
         missing_flags: list[str] = []
-        if "secure" not in lower_attrs:
+        if (
+            http_response is None or http_response.final_scheme == "https"
+        ) and "secure" not in lower_attrs:
             missing_flags.append("Secure")
-        if "httponly" not in lower_attrs:
+        if _is_sensitive_cookie_name(cookie_name) and "httponly" not in lower_attrs:
             missing_flags.append("HttpOnly")
         if missing_flags:
             cookie_issues.append(f"cookie '{cookie_name}' missing {'/'.join(missing_flags)}")

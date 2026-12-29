@@ -11,6 +11,7 @@ from uuid import UUID
 
 import structlog
 from arq.connections import RedisSettings
+from arq.cron import cron
 from redis.asyncio import Redis
 from sqlalchemy import case, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -52,6 +53,13 @@ from scanner_worker.guardrails import (
     resolve_and_validate_host,
 )
 from scanner_worker.logging import configure_logging, get_logger
+from scanner_worker.maintenance import (
+    acquire_domain_lock,
+    enqueue_due_scans,
+    reap_stale_scan_jobs,
+    release_domain_lock,
+    run_org_purge_job,
+)
 from scanner_worker.plugins import DnsHygienePlugin, PassiveHttpHygienePlugin
 from scanner_worker.reporting import (
     BuiltReportResult,
@@ -94,6 +102,26 @@ def _normalize_severity(raw: object) -> FindingSeverity:
     if raw == "low":
         return "low"
     return "info"
+
+
+async def _touch_heartbeat(
+    session_factory: async_sessionmaker[AsyncSession],
+    *,
+    organization_id: UUID,
+    scan_job_id: UUID,
+) -> None:
+    """Refresh scan_jobs.heartbeat_at between execution phases so the reaper knows we're alive."""
+    async with session_factory() as session:
+        await session.execute(
+            update(scan_jobs_table)
+            .where(
+                scan_jobs_table.c.organization_id == organization_id,
+                scan_jobs_table.c.id == scan_job_id,
+                scan_jobs_table.c.status == "running",
+            )
+            .values(heartbeat_at=datetime.now(UTC))
+        )
+        await session.commit()
 
 
 async def _fail_scan_job(
@@ -452,6 +480,17 @@ async def run_scan_job(
         domain_id=domain_id,
     )
 
+    redis_client: Redis | None = ctx.get("redis_client")
+    lock_acquired = await acquire_domain_lock(
+        redis_client,
+        domain_id=domain_uuid,
+        owner_id=scan_job_id,
+    )
+    if not lock_acquired:
+        logger.warning("scan_job_domain_lock_contended")
+        structlog.contextvars.clear_contextvars()
+        return {"status": "locked"}
+
     try:
         async with session_factory() as session:
             # 1. Load tenant-scoped scan_job and domain rows
@@ -531,14 +570,19 @@ async def run_scan_job(
                 )
                 return {"status": "failed", "error_code": "SSRF_BLOCKED"}
 
-            # 4. Transition to running
+            # 4. Transition to running, increment attempt_count, and stamp initial heartbeat
             await session.execute(
                 update(scan_jobs_table)
                 .where(
                     scan_jobs_table.c.organization_id == org_uuid,
                     scan_jobs_table.c.id == job_uuid,
                 )
-                .values(status="running", started_at=now_utc)
+                .values(
+                    status="running",
+                    started_at=now_utc,
+                    heartbeat_at=now_utc,
+                    attempt_count=scan_jobs_table.c.attempt_count + 1,
+                )
             )
             await session.commit()
 
@@ -581,7 +625,8 @@ async def run_scan_job(
             if res.error is not None:
                 plugin_errors.append(f"{res.plugin_id}: {res.error}")
 
-        # 6. Persist diffs and commit discovered assets + findings
+        # 6. Refresh heartbeat, persist diffs, and commit discovered assets + findings
+        await _touch_heartbeat(session_factory, organization_id=org_uuid, scan_job_id=job_uuid)
         async with session_factory() as session:
             diff_stats = await persist_scan_results(
                 session,
@@ -594,7 +639,8 @@ async def run_scan_job(
             )
             await session.commit()
 
-        # 7. Run bounded AI triage on newly detected / untriaged open findings (never fails job)
+        # 7. Refresh heartbeat and run bounded AI triage on open findings (never fails job)
+        await _touch_heartbeat(session_factory, organization_id=org_uuid, scan_job_id=job_uuid)
         triaged_count = 0
         try:
             triaged_count = await _run_ai_triage_for_scan(
@@ -667,7 +713,8 @@ async def run_scan_job(
                 )
             await session.commit()
 
-        # 9. Build executive PDF report (INV-09 containment) and dispatch notifications
+        # 9. Refresh heartbeat, build executive PDF report (INV-09), and dispatch notifications
+        await _touch_heartbeat(session_factory, organization_id=org_uuid, scan_job_id=job_uuid)
         report_storage_key: str | None = None
         notification_stats: dict[str, int] = {"delivered": 0, "failed": 0, "skipped": 0}
         if final_status in {"completed", "partial"}:
@@ -744,6 +791,11 @@ async def run_scan_job(
             "notification_stats": notification_stats,
         }
     finally:
+        await release_domain_lock(
+            redis_client,
+            domain_id=domain_uuid,
+            owner_id=scan_job_id,
+        )
         structlog.contextvars.clear_contextvars()
 
 
@@ -799,9 +851,13 @@ _BOOT_SETTINGS = get_worker_settings()
 
 
 class WorkerSettings:
-    """ARQ worker configuration listening on queue:fast."""
+    """ARQ worker configuration listening on queue:fast with reaper & scheduler crons."""
 
-    functions: ClassVar[list[Any]] = [run_scan_job]
+    functions: ClassVar[list[Any]] = [run_scan_job, run_org_purge_job]
+    cron_jobs: ClassVar[list[Any]] = [
+        cron(reap_stale_scan_jobs, minute=set(range(0, 60, 2))),
+        cron(enqueue_due_scans, minute=set(range(0, 60, 5))),
+    ]
     queue_name = "queue:fast"
     redis_settings = RedisSettings.from_dsn(str(_BOOT_SETTINGS.redis_url))
     max_jobs = _BOOT_SETTINGS.worker_max_jobs

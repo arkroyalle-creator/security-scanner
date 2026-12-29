@@ -24,6 +24,15 @@ class ScanQueueProtocol(Protocol):
     ) -> str:
         """Enqueue a scan job and return its queue job identifier."""
 
+    async def enqueue_org_purge_job(
+        self,
+        *,
+        purge_job_id: UUID,
+        organization_id: UUID,
+        queue_name: str = "queue:fast",
+    ) -> str:
+        """Enqueue an idempotent tenant purge job (INV-11) and return its job ID."""
+
 
 class ArqScanQueue:
     """ARQ-backed async Redis job queue for dispatching scanner worker tasks."""
@@ -55,6 +64,24 @@ class ArqScanQueue:
         )
         if job is None:
             raise RuntimeError(f"ARQ returned None when enqueueing scan job {scan_job_id}")
+        return str(job.job_id)
+
+    async def enqueue_org_purge_job(
+        self,
+        *,
+        purge_job_id: UUID,
+        organization_id: UUID,
+        queue_name: str = "queue:fast",
+    ) -> str:
+        job = await self._pool.enqueue_job(
+            "run_org_purge_job",
+            purge_job_id=str(purge_job_id),
+            organization_id=str(organization_id),
+            _job_id=f"purge:{purge_job_id}",
+            _queue_name=queue_name,
+        )
+        if job is None:
+            raise RuntimeError(f"ARQ returned None when enqueueing purge job {purge_job_id}")
         return str(job.job_id)
 
     async def close(self) -> None:

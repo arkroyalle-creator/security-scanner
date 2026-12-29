@@ -67,6 +67,22 @@ class _RecordingScanQueue:
         })
         return str(scan_job_id)
 
+    async def enqueue_org_purge_job(
+        self,
+        *,
+        purge_job_id: uuid.UUID,
+        organization_id: uuid.UUID,
+        queue_name: str = "queue:fast",
+    ) -> str:
+        if self._fail_with is not None:
+            raise self._fail_with
+        self.enqueued.append({
+            "purge_job_id": str(purge_job_id),
+            "organization_id": str(organization_id),
+            "queue_name": queue_name,
+        })
+        return f"purge:{purge_job_id}"
+
 
 @pytest.fixture
 async def db_engine() -> AsyncIterator[AsyncEngine]:

@@ -978,3 +978,72 @@ async def test_httpx_http_probe_passes_sni_hostname_as_str_never_bytes() -> None
     assert https_sni == "example.com"
     assert captured_requests[0].headers["host"] == "example.com"
     assert "sni_hostname" not in captured_requests[1].extensions
+
+
+@pytest.mark.parametrize(
+    ("cookie_header", "expected_status", "expected_fragment"),
+    [
+        ("theme=dark; Secure; SameSite=Lax", "pass", "No verbose server version banners"),
+        ("lang=ckb; Secure", "pass", "No verbose server version banners"),
+        ("session_id=opaque; Secure", "warn", "missing HttpOnly"),
+        ("theme=dark; SameSite=Lax", "warn", "missing Secure"),
+    ],
+)
+async def test_smart_cookie_classification_distinguishes_ui_and_session_cookies(
+    cookie_header: str,
+    expected_status: str,
+    expected_fragment: str,
+) -> None:
+    from app.services.passive_checker import _evaluate_checks
+
+    resp = HTTPProbeResponse(
+        status_code=200,
+        headers=(
+            ("Strict-Transport-Security", "max-age=31536000"),
+            ("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'"),
+            ("X-Content-Type-Options", "nosniff"),
+            ("Referrer-Policy", "strict-origin-when-cross-origin"),
+            ("Set-Cookie", cookie_header),
+        ),
+        final_scheme="https",
+        url="https://app.example.com/",
+    )
+    checks = {
+        c.check_id: c
+        for c in _evaluate_checks(http_response=resp, tls_result=_hardened_tls())
+    }
+    cookie_check = checks["info_leakage_and_cookies"]
+    assert cookie_check.status == expected_status
+    assert expected_fragment in cookie_check.detail
+
+
+@pytest.mark.parametrize(
+    ("status_code", "waf_headers"),
+    [
+        (403, (("cf-mitigated", "challenge"), ("Server", "cloudflare"))),
+        (503, (("Server", "AkamaiGHost"),)),
+    ],
+)
+async def test_waf_bot_challenge_emits_warning_instead_of_hard_failure(
+    status_code: int,
+    waf_headers: tuple[tuple[str, str], ...],
+) -> None:
+    from app.services.passive_checker import _evaluate_checks
+
+    resp = HTTPProbeResponse(
+        status_code=status_code,
+        headers=waf_headers,
+        final_scheme="https",
+        url="https://protected.example.com/",
+    )
+    checks = {
+        c.check_id: c
+        for c in _evaluate_checks(http_response=resp, tls_result=_hardened_tls())
+    }
+    assert checks["https_enforced"].status == "warn"
+    assert "WAF bot-challenge" in checks["https_enforced"].detail
+    assert checks["hsts"].status == "warn"
+    assert "header checks may be incomplete" in checks["hsts"].detail
+    assert checks["csp"].status == "warn"
+    assert checks["x_content_type_options"].status == "warn"
+    assert checks["clickjacking_protection"].status == "warn"

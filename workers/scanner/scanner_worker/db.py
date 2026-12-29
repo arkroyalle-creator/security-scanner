@@ -32,6 +32,8 @@ organizations_table = Table(
     Column("id", PG_UUID(as_uuid=True), primary_key=True),
     Column("name", Text, nullable=False),
     Column("report_language", Text, nullable=False),
+    Column("purge_requested_at", DateTime(timezone=True), nullable=True),
+    Column("purge_state", Text, nullable=True),
 )
 
 ai_triage_cache_table = Table(
@@ -56,6 +58,9 @@ domains_table = Table(
     Column("is_verified", Boolean, nullable=False),
     Column("verified_at", DateTime(timezone=True), nullable=True),
     Column("verification_expires_at", DateTime(timezone=True), nullable=True),
+    Column("scan_cadence", Text, nullable=False),
+    Column("preferred_scan_hour_utc", Integer, nullable=False),
+    Column("next_scan_at", DateTime(timezone=True), nullable=True),
     Column("last_security_score", SmallInteger, nullable=True),
 )
 
@@ -73,6 +78,8 @@ scan_jobs_table = Table(
     Column("error_message", Text, nullable=True),
     Column("started_at", DateTime(timezone=True), nullable=True),
     Column("completed_at", DateTime(timezone=True), nullable=True),
+    Column("heartbeat_at", DateTime(timezone=True), nullable=True),
+    Column("attempt_count", Integer, nullable=False),
     Column("created_at", DateTime(timezone=True), nullable=False),
     Column("updated_at", DateTime(timezone=True), nullable=False),
 )
@@ -171,6 +178,21 @@ webhook_deliveries_table = Table(
     Column("http_status", Integer, nullable=True),
     Column("status", Text, nullable=False),
     Column("error_detail", Text, nullable=True),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+)
+
+org_purge_jobs_table = Table(
+    "org_purge_jobs",
+    metadata,
+    Column("id", PG_UUID(as_uuid=True), primary_key=True),
+    Column("organization_id", PG_UUID(as_uuid=True), nullable=True),
+    Column("requested_by", PG_UUID(as_uuid=True), nullable=True),
+    Column("state", Text, nullable=False),
+    Column("steps_completed", JSONB, nullable=False),
+    Column("idempotency_key", Text, nullable=False),
+    Column("error_detail", Text, nullable=True),
+    Column("started_at", DateTime(timezone=True), nullable=True),
+    Column("completed_at", DateTime(timezone=True), nullable=True),
     Column("created_at", DateTime(timezone=True), nullable=False),
 )
 

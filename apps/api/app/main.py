@@ -26,6 +26,7 @@ from app.core.redis import create_redis_client
 from app.db.session import DatabaseSessionProvider, SqlAlchemyDbPinger, create_db_engine
 from app.schemas.health import ProblemDetail
 from app.services.exceptions import (
+    ApiKeyNotFoundError,
     DomainAlreadyExistsError,
     DomainNotFoundError,
     DomainNotVerifiedError,
@@ -33,6 +34,7 @@ from app.services.exceptions import (
     FindingNotFoundError,
     InvalidNotificationConfigError,
     NotificationChannelNotFoundError,
+    OrganizationNotFoundError,
     PassiveCheckTimeoutError,
     QuotaExceededError,
     ReportIntegrityError,
@@ -372,6 +374,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             detail=str(exc),
         )
 
+    async def api_key_not_found_handler(request: Request, exc: Exception) -> JSONResponse:
+        return _problem_response(
+            request,
+            status_code=status.HTTP_404_NOT_FOUND,
+            problem_type="urn:secscan:error:api-key-not-found",
+            title="API Key Not Found",
+            detail=str(exc),
+        )
+
+    async def org_not_found_handler(request: Request, exc: Exception) -> JSONResponse:
+        return _problem_response(
+            request,
+            status_code=status.HTTP_404_NOT_FOUND,
+            problem_type="urn:secscan:error:organization-not-found",
+            title="Organization Not Found",
+            detail=str(exc),
+        )
+
     async def verification_failed_handler(request: Request, exc: Exception) -> JSONResponse:
         return _problem_response(
             request,
@@ -414,6 +434,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         InvalidNotificationConfigError,
         invalid_notification_config_handler,
     )
+    app.add_exception_handler(ApiKeyNotFoundError, api_key_not_found_handler)
+    app.add_exception_handler(OrganizationNotFoundError, org_not_found_handler)
     app.add_exception_handler(DomainVerificationFailedError, verification_failed_handler)
     app.add_exception_handler(Exception, unhandled_exception_handler)
 

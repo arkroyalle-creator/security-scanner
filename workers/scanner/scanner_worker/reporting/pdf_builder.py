@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import shutil
 import tempfile
 from dataclasses import dataclass
 from datetime import datetime
@@ -82,6 +83,9 @@ class ReportStorageProtocol(Protocol):
     ) -> tuple[str, str, int]:
         """Persist pdf_bytes and return (storage_key, sha256_hex, file_size_bytes)."""
 
+    def delete_org_reports(self, organization_id: UUID) -> int:
+        """Delete all stored reports for organization_id and return deleted file count."""
+
 
 class LocalFileReportStorage:
     """Path-traversal-safe local filesystem PDF report storage."""
@@ -125,6 +129,15 @@ class LocalFileReportStorage:
 
         digest = hashlib.sha256(pdf_bytes).hexdigest()
         return (storage_key, digest, len(pdf_bytes))
+
+    def delete_org_reports(self, organization_id: UUID) -> int:
+        """Safely delete an organization's report directory tree (INV-11)."""
+        org_dir = self._safe_resolve(str(organization_id))
+        if org_dir == self._base_dir or not org_dir.exists():
+            return 0
+        file_count = sum(1 for item in org_dir.rglob("*") if item.is_file())
+        shutil.rmtree(org_dir)
+        return file_count
 
 
 def _score_to_grade(score: int) -> str:

@@ -34,6 +34,10 @@ class Organization(Base):
             "billing_provider IN ('manual', 'payoneer', 'stripe', 'paddle', 'polar')",
             name="billing_provider",
         ),
+        CheckConstraint(
+            "purge_state IS NULL OR purge_state IN ('requested', 'running', 'completed')",
+            name="purge_state",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -82,6 +86,11 @@ class Organization(Base):
         server_default=text("'manual'"),
     )
     external_customer_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    purge_requested_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    purge_state: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,

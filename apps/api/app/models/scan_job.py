@@ -6,7 +6,17 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, SmallInteger, Text, desc, text
+from sqlalchemy import (
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    SmallInteger,
+    Text,
+    desc,
+    text,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -32,6 +42,10 @@ class ScanJob(Base):
             "score IS NULL OR (score >= 0 AND score <= 100)",
             name="score",
         ),
+        CheckConstraint(
+            "attempt_count >= 0",
+            name="attempt_count",
+        ),
         Index(
             "idx_scan_jobs_org_created",
             "organization_id",
@@ -47,6 +61,12 @@ class ScanJob(Base):
             "organization_id",
             "created_at",
             postgresql_where=text("status IN ('queued', 'running')"),
+        ),
+        Index(
+            "idx_scan_jobs_stale_heartbeat",
+            "status",
+            "heartbeat_at",
+            postgresql_where=text("status = 'running'"),
         ),
     )
 
@@ -83,6 +103,13 @@ class ScanJob(Base):
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    attempt_count: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default=text("0"),
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,

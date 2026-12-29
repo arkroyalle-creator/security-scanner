@@ -54,6 +54,14 @@ class InvalidNotificationConfigError(Exception):
     """Raised when a notification channel payload fails schema or format validation."""
 
 
+class ApiKeyNotFoundError(Exception):
+    """Raised when an API key does not exist within the organization."""
+
+
+class OrganizationNotFoundError(Exception):
+    """Raised when an organization record does not exist."""
+
+
 class PassiveCheckTimeoutError(Exception):
     """Raised when the passive public security check exceeds its wall-clock budget (504)."""
 
