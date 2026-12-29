@@ -390,9 +390,9 @@ async def test_run_scan_job_end_to_end_against_live_mock_target(
                     )
                 )
             ).all()
-            assert len(asset_rows) == 1
-            assert asset_rows[0].asset_type == "http_service"
-            assert asset_rows[0].value == "http://mock-target:8080"
+            asset_set = {(row.asset_type, row.value) for row in asset_rows}
+            assert ("http_service", "http://mock-target:8080") in asset_set
+            assert ("api_endpoint", "http://mock-target:8080/openapi.json") in asset_set
 
             finding_rows = (
                 await session.execute(

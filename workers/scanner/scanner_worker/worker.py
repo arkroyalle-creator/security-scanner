@@ -60,7 +60,11 @@ from scanner_worker.maintenance import (
     release_domain_lock,
     run_org_purge_job,
 )
-from scanner_worker.plugins import DnsHygienePlugin, PassiveHttpHygienePlugin
+from scanner_worker.plugins import (
+    ApiSecurityPlugin,
+    DnsHygienePlugin,
+    PassiveHttpHygienePlugin,
+)
 from scanner_worker.reporting import (
     BuiltReportResult,
     ExecutiveReportData,
@@ -81,6 +85,7 @@ def build_default_plugins() -> tuple[BaseScannerPlugin, ...]:
     return (
         PassiveHttpHygienePlugin(),
         DnsHygienePlugin(),
+        ApiSecurityPlugin(),
     )
 
 

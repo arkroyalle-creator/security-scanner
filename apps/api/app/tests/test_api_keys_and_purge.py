@@ -113,6 +113,7 @@ def _build_app(
         log_level="WARNING",
         supabase_jwks_url="https://auth.example.test/.well-known/jwks.json",
         supabase_jwt_issuer="https://auth.example.test/auth/v1",
+        jwt_dev_bypass=False,
         ip_hash_salt=_TEST_SALT,
         channel_encryption_key=_TEST_AES_KEY,
     )

@@ -152,6 +152,7 @@ def _build_public_app(
         log_level="WARNING",
         supabase_jwks_url="https://auth.example.test/.well-known/jwks.json",
         supabase_jwt_issuer="https://auth.example.test/auth/v1",
+        jwt_dev_bypass=False,
         public_scan_rate_limit_per_hour=rate_limit_per_hour,
         public_scan_cache_ttl_seconds=600,
         public_scan_timeout_seconds=timeout_seconds,

@@ -55,6 +55,7 @@ services:
       WORKER_JOB_TIMEOUT_SECONDS: "120"
     volumes:
       - reports-data:/var/lib/secscan/reports
+      - ./infra/nuclei-allowlist:/etc/secscan/nuclei-allowlist:ro
     read_only: true
     tmpfs:
       - "/tmp:rw,noexec,nosuid,size=128m"

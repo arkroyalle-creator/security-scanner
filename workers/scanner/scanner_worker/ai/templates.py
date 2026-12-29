@@ -296,6 +296,104 @@ _TEMPLATES: dict[tuple[str, str], _FallbackTemplate] = {
         ),
         code_fix_snippet='@ IN CAA 0 issue "letsencrypt.org"',
     ),
+    ("api_security", "exposed_openapi_spec"): _FallbackTemplate(
+        executive_summary=(
+            "A machine-readable OpenAPI or Swagger specification is publicly accessible without "
+            "authentication, exposing full API routes, parameters, and data schemas."
+        ),
+        business_risk=(
+            "Published internal API blueprints accelerate attacker reconnaissance by revealing "
+            "hidden endpoints, undocumented fields, and administrative routes."
+        ),
+        false_positive_prob=0.20,
+        false_positive_reason=(
+            "Developer-facing public APIs may intentionally publish OpenAPI schemas."
+        ),
+        remediation_steps=(
+            "Disable /openapi.json, /swagger.json, and /docs in production unless public.",
+            "Place internal API specifications behind VPN, SSO, or authenticated admin routes.",
+            "Audit documented endpoints for consistent authentication and authorization.",
+        ),
+        code_fix_snippet=(
+            "# FastAPI production hardening\n"
+            'app = FastAPI(openapi_url=None if env == "production" else "/openapi.json")'
+        ),
+    ),
+    ("api_security", "exposed_git_head"): _FallbackTemplate(
+        executive_summary=(
+            "The web server publicly serves /.git/HEAD containing a valid Git branch reference, "
+            "indicating that the internal .git repository directory is exposed over HTTP."
+        ),
+        business_risk=(
+            "Exposed .git metadata allows attackers to reconstruct proprietary source code, "
+            "commit history, and hardcoded secrets or credentials."
+        ),
+        false_positive_prob=0.02,
+        false_positive_reason="Response started verbatim with Git ref header 'ref: refs/heads/'.",
+        remediation_steps=(
+            "Immediately block HTTP access to /.git and all hidden dotfiles at Nginx/CDN.",
+            "Remove the .git directory from production web roots and deployment artifacts.",
+            "Rotate any credentials, API keys, or signing secrets committed in repository history.",
+        ),
+        code_fix_snippet=(
+            "# Nginx\n"
+            "location ~ /\\.git {\n"
+            "    deny all;\n"
+            "    return 404;\n"
+            "}"
+        ),
+    ),
+    ("api_security", "exposed_env_file"): _FallbackTemplate(
+        executive_summary=(
+            "A plaintext environment configuration file (/.env) containing application variables "
+            "is publicly readable over HTTP."
+        ),
+        business_risk=(
+            "Exposed .env files routinely leak database credentials, third-party API keys, and "
+            "JWT signing secrets, leading directly to full account or infrastructure takeover."
+        ),
+        false_positive_prob=0.02,
+        false_positive_reason=(
+            "Plaintext KEY=VALUE environment assignments were directly served with HTTP 200."
+        ),
+        remediation_steps=(
+            "Immediately remove .env from the web root and deny all dotfile requests at the proxy.",
+            "Rotate every database password, cloud key, webhook secret, and signing key listed.",
+            "Inject production secrets via environment variables or a dedicated secret manager.",
+        ),
+        code_fix_snippet=(
+            "# Nginx\n"
+            "location ~ /\\.env {\n"
+            "    deny all;\n"
+            "    return 404;\n"
+            "}"
+        ),
+    ),
+    ("api_security", "cors_reflected_origin_credentials"): _FallbackTemplate(
+        executive_summary=(
+            "The endpoint dynamically echoes an untrusted Origin header in "
+            "Access-Control-Allow-Origin while sending Access-Control-Allow-Credentials: true."
+        ),
+        business_risk=(
+            "Any malicious website visited by an authenticated user can send credentialed "
+            "cross-origin requests and read private API responses or perform unauthorized actions."
+        ),
+        false_positive_prob=0.03,
+        false_positive_reason=(
+            "Arbitrary origin 'https://untrusted-origin.invalid' was reflected with credentials."
+        ),
+        remediation_steps=(
+            "Validate incoming Origin headers strictly against an exact static allowlist.",
+            "Never reflect arbitrary Origin values when Access-Control-Allow-Credentials is true.",
+            "Return Vary: Origin on all endpoints emitting dynamic Access-Control-Allow-Origin.",
+        ),
+        code_fix_snippet=(
+            "ALLOWED_ORIGINS = {\"https://app.yourdomain.com\"}\n"
+            "if origin in ALLOWED_ORIGINS:\n"
+            "    headers[\"Access-Control-Allow-Origin\"] = origin\n"
+            "    headers[\"Vary\"] = \"Origin\""
+        ),
+    ),
 }
 
 

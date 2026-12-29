@@ -62,6 +62,7 @@ def _build_readyz_app(
         db_ping_timeout_seconds=ping_timeout_seconds,
         supabase_jwks_url="https://auth.example.test/.well-known/jwks.json",
         supabase_jwt_issuer="https://auth.example.test/auth/v1",
+        jwt_dev_bypass=False,
         ip_hash_salt="test-suite-unique-salt-value-0123456789",
         channel_encryption_key="dGVzdC1zdWl0ZS0zMi1ieXRlLWFlczI1Ni1rZXktMDE=",
     )

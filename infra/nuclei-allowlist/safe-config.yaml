@@ -1,0 +1,29 @@
+# Curated non-destructive Nuclei execution profile (ARCHITECTURE.md §5.3)
+# Strictly authorized read-only hygiene & known-exposure checks; zero exploitation/fuzzing.
+tags:
+  - misconfig
+  - exposure
+  - ssl
+  - dns
+  - headers
+  - tech
+  - cve
+
+exclude-tags:
+  - dos
+  - fuzz
+  - intrusive
+  - brute-force
+  - sqli
+  - rce
+  - xss
+  - lfi
+  - ssrf
+  - takeover-active
+
+rate-limit: 15
+concurrency: 5
+timeout: 8
+retries: 1
+follow-redirects: false
+max-response-size: 2097152

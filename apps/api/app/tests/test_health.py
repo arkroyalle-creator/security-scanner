@@ -83,6 +83,7 @@ def _build_test_app(
         db_ping_timeout_seconds=ping_timeout_seconds,
         supabase_jwks_url="https://auth.example.test/.well-known/jwks.json",
         supabase_jwt_issuer="https://auth.example.test/auth/v1",
+        jwt_dev_bypass=False,
         ip_hash_salt="test-suite-unique-salt-value-0123456789",
         channel_encryption_key="dGVzdC1zdWl0ZS0zMi1ieXRlLWFlczI1Ni1rZXktMDE=",
     )
@@ -261,6 +262,7 @@ def test_settings_fail_fast_when_cors_wildcard_in_production(
     monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://secscan:pw@postgres:5432/secscan")
     monkeypatch.setenv("SUPABASE_JWKS_URL", "https://auth.example.test/.well-known/jwks.json")
     monkeypatch.setenv("SUPABASE_JWT_ISSUER", "https://auth.example.test/auth/v1")
+    monkeypatch.setenv("JWT_DEV_BYPASS", "false")
     monkeypatch.setenv("IP_HASH_SALT", "prod-unique-random-salt-0123456789")
     monkeypatch.setenv(
         "CHANNEL_ENCRYPTION_KEY",
