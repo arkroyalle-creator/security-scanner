@@ -30,6 +30,8 @@ services:
     build: ./apps/api
     env_file: .env
     ports: ["8000:8000"]
+    volumes:
+      - reports-data:/var/lib/secscan/reports
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
@@ -51,6 +53,8 @@ services:
       ALLOW_MOCK_TARGET_HOSTS: mock-target
       WORKER_MAX_JOBS: "4"
       WORKER_JOB_TIMEOUT_SECONDS: "120"
+    volumes:
+      - reports-data:/var/lib/secscan/reports
     read_only: true
     tmpfs:
       - "/tmp:rw,noexec,nosuid,size=128m"
@@ -77,3 +81,4 @@ networks:
 volumes:
   pgdata:
   redis-data:
+  reports-data:

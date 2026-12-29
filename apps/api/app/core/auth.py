@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import Settings, get_app_settings
 from app.core.logging import get_logger
 from app.db.repositories import org_repo
-from app.db.session import get_db
+from app.db.session import get_db, set_tenant_rls_context
 
 logger = get_logger(__name__)
 
@@ -265,6 +265,8 @@ def require_org_role(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Insufficient organization role for this action.",
             )
+
+        await set_tenant_rls_context(session, org_id)
 
         return AuthContext(
             user_id=user_id,

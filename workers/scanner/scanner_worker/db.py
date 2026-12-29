@@ -5,6 +5,7 @@ from sqlalchemy import (
     Column,
     DateTime,
     Integer,
+    LargeBinary,
     MetaData,
     Numeric,
     SmallInteger,
@@ -29,6 +30,7 @@ organizations_table = Table(
     "organizations",
     metadata,
     Column("id", PG_UUID(as_uuid=True), primary_key=True),
+    Column("name", Text, nullable=False),
     Column("report_language", Text, nullable=False),
 )
 
@@ -101,6 +103,7 @@ findings_table = Table(
     Column("first_scan_id", PG_UUID(as_uuid=True), nullable=True),
     Column("last_scan_id", PG_UUID(as_uuid=True), nullable=True),
     Column("fingerprint", Text, nullable=False),
+    Column("normalized_target", Text, nullable=True),
     Column("plugin_id", Text, nullable=False),
     Column("title", Text, nullable=False),
     Column("severity", Text, nullable=False),
@@ -128,6 +131,46 @@ finding_events_table = Table(
     Column("previous_status", Text, nullable=True),
     Column("new_status", Text, nullable=True),
     Column("note", Text, nullable=True),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+)
+
+scan_reports_table = Table(
+    "scan_reports",
+    metadata,
+    Column("id", PG_UUID(as_uuid=True), primary_key=True),
+    Column("organization_id", PG_UUID(as_uuid=True), nullable=False),
+    Column("scan_job_id", PG_UUID(as_uuid=True), nullable=False),
+    Column("format", Text, nullable=False),
+    Column("storage_key", Text, nullable=False),
+    Column("sha256_hash", Text, nullable=False),
+    Column("file_size_bytes", Integer, nullable=False),
+    Column("generated_at", DateTime(timezone=True), nullable=False),
+)
+
+notification_channels_table = Table(
+    "notification_channels",
+    metadata,
+    Column("id", PG_UUID(as_uuid=True), primary_key=True),
+    Column("organization_id", PG_UUID(as_uuid=True), nullable=False),
+    Column("name", Text, nullable=False),
+    Column("channel_type", Text, nullable=False),
+    Column("encrypted_config", LargeBinary, nullable=False),
+    Column("min_severity", Text, nullable=False),
+    Column("is_enabled", Boolean, nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+)
+
+webhook_deliveries_table = Table(
+    "webhook_deliveries",
+    metadata,
+    Column("id", PG_UUID(as_uuid=True), primary_key=True),
+    Column("organization_id", PG_UUID(as_uuid=True), nullable=False),
+    Column("channel_id", PG_UUID(as_uuid=True), nullable=False),
+    Column("scan_job_id", PG_UUID(as_uuid=True), nullable=True),
+    Column("attempt_number", Integer, nullable=False),
+    Column("http_status", Integer, nullable=True),
+    Column("status", Text, nullable=False),
+    Column("error_detail", Text, nullable=True),
     Column("created_at", DateTime(timezone=True), nullable=False),
 )
 

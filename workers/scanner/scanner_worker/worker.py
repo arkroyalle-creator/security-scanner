@@ -2,15 +2,18 @@
 
 import asyncio
 import time
+import uuid
 from collections.abc import Sequence
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any, ClassVar, Literal
 from uuid import UUID
 
 import structlog
 from arq.connections import RedisSettings
 from redis.asyncio import Redis
-from sqlalchemy import or_, select, update
+from sqlalchemy import case, or_, select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from scanner_worker.ai import (
@@ -36,6 +39,7 @@ from scanner_worker.db import (
     findings_table,
     organizations_table,
     scan_jobs_table,
+    scan_reports_table,
 )
 from scanner_worker.diff_engine import persist_scan_results
 from scanner_worker.guardrails import (
@@ -49,6 +53,16 @@ from scanner_worker.guardrails import (
 )
 from scanner_worker.logging import configure_logging, get_logger
 from scanner_worker.plugins import DnsHygienePlugin, PassiveHttpHygienePlugin
+from scanner_worker.reporting import (
+    BuiltReportResult,
+    ExecutiveReportData,
+    LocalFileReportStorage,
+    NotificationDispatcher,
+    RenderContainmentViolationError,
+    ReportFindingEntry,
+    ReportStorageProtocol,
+    build_executive_pdf,
+)
 from scanner_worker.scorer import compute_score_and_summary
 
 logger = get_logger(__name__)
@@ -248,6 +262,155 @@ async def _run_ai_triage_for_scan(
     return sum(1 for ok in completed if ok)
 
 
+async def _build_and_persist_pdf_report(
+    *,
+    session_factory: async_sessionmaker[AsyncSession],
+    report_storage: ReportStorageProtocol,
+    organization_id: UUID,
+    domain_id: UUID,
+    scan_job_id: UUID,
+    hostname: str,
+    score: int,
+    summary: dict[str, int],
+    generated_at: datetime,
+) -> BuiltReportResult:
+    """Assemble executive report data, render contained PDF off-loop, and upsert scan_reports."""
+    severity_order = case(
+        (findings_table.c.severity == "critical", 0),
+        (findings_table.c.severity == "high", 1),
+        (findings_table.c.severity == "medium", 2),
+        (findings_table.c.severity == "low", 3),
+        else_=4,
+    )
+
+    async with session_factory() as session:
+        org_row = (
+            await session.execute(
+                select(
+                    organizations_table.c.name,
+                    organizations_table.c.report_language,
+                ).where(organizations_table.c.id == organization_id)
+            )
+        ).first()
+        org_name = str(org_row.name) if org_row is not None else "Organization"
+        report_language = _normalize_report_language(
+            org_row.report_language if org_row is not None else "en",
+        )
+
+        finding_rows = (
+            await session.execute(
+                select(
+                    findings_table.c.title,
+                    findings_table.c.severity,
+                    findings_table.c.plugin_id,
+                    findings_table.c.normalized_target,
+                    findings_table.c.cwe_id,
+                    findings_table.c.status,
+                    findings_table.c.remediation_summary,
+                    findings_table.c.ai_triage,
+                    findings_table.c.evidence,
+                )
+                .where(
+                    findings_table.c.organization_id == organization_id,
+                    findings_table.c.domain_id == domain_id,
+                    findings_table.c.status == "open",
+                )
+                .order_by(severity_order, findings_table.c.first_seen_at.desc())
+            )
+        ).all()
+
+    report_entries: list[ReportFindingEntry] = []
+    for row in finding_rows:
+        triage = row.ai_triage if isinstance(row.ai_triage, dict) else {}
+        exec_summary = str(
+            triage.get("executive_summary")
+            or f"Automated security finding detected on {hostname}: {row.title}.",
+        )
+        business_risk = str(
+            triage.get("business_risk")
+            or "Unmitigated exposures weaken defense-in-depth and may increase incident risk.",
+        )
+        raw_steps = triage.get("remediation_steps")
+        if isinstance(raw_steps, list) and raw_steps:
+            steps = [str(step) for step in raw_steps]
+        elif row.remediation_summary:
+            steps = [str(row.remediation_summary)]
+        else:
+            steps = ["Review the finding evidence and apply vendor-recommended hardening."]
+        code_snippet = (
+            str(triage["code_fix_snippet"])
+            if triage.get("code_fix_snippet") is not None
+            else None
+        )
+        report_entries.append(
+            ReportFindingEntry(
+                title=str(row.title),
+                severity=_normalize_severity(row.severity),
+                plugin_id=str(row.plugin_id),
+                target=str(row.normalized_target or hostname),
+                cwe_id=str(row.cwe_id) if row.cwe_id is not None else None,
+                status=str(row.status),
+                executive_summary=exec_summary,
+                business_risk=business_risk,
+                remediation_steps=steps,
+                code_fix_snippet=code_snippet,
+                evidence=row.evidence if isinstance(row.evidence, dict) else {},
+            )
+        )
+
+    total_open = int(summary.get("total", len(report_entries)))
+    overview = (
+        f"Automated security assessment for {hostname} completed with an overall security score "
+        f"of {score}/100 across {total_open} open finding(s) "
+        f"({summary.get('critical', 0)} critical, {summary.get('high', 0)} high, "
+        f"{summary.get('medium', 0)} medium, {summary.get('low', 0)} low, "
+        f"{summary.get('info', 0)} informational)."
+    )
+
+    report_data = ExecutiveReportData(
+        organization_id=organization_id,
+        organization_name=org_name,
+        domain_hostname=hostname,
+        scan_job_id=scan_job_id,
+        generated_at=generated_at,
+        report_language=report_language,
+        security_score=score,
+        severity_counts=summary,
+        executive_overview=overview,
+        findings=report_entries,
+    )
+
+    built = await asyncio.to_thread(build_executive_pdf, report_data, storage=report_storage)
+
+    async with session_factory() as session:
+        upsert_stmt = (
+            pg_insert(scan_reports_table)
+            .values(
+                id=uuid.uuid4(),
+                organization_id=organization_id,
+                scan_job_id=scan_job_id,
+                format="pdf",
+                storage_key=built.storage_key,
+                sha256_hash=built.sha256_hash,
+                file_size_bytes=built.file_size_bytes,
+                generated_at=generated_at,
+            )
+            .on_conflict_do_update(
+                constraint="uq_scan_reports_job_format",
+                set_={
+                    "storage_key": built.storage_key,
+                    "sha256_hash": built.sha256_hash,
+                    "file_size_bytes": built.file_size_bytes,
+                    "generated_at": generated_at,
+                },
+            )
+        )
+        await session.execute(upsert_stmt)
+        await session.commit()
+
+    return built
+
+
 async def run_scan_job(
     ctx: dict[str, Any],
     *,
@@ -270,6 +433,16 @@ async def run_scan_job(
             ttl_seconds=settings.ai_cache_ttl_seconds,
         ),
         provider=build_ai_provider(settings),
+    )
+    report_storage: ReportStorageProtocol = ctx.get("report_storage") or LocalFileReportStorage(
+        Path(settings.reports_dir),
+    )
+    notifier: NotificationDispatcher = ctx.get("notifier") or NotificationDispatcher(
+        channel_encryption_key=settings.channel_encryption_key,
+        env=settings.env,
+        resend_api_key=settings.resend_api_key,
+        resend_from_email=settings.resend_from_email,
+        host_resolver=host_resolver,
     )
 
     structlog.contextvars.clear_contextvars()
@@ -494,12 +667,72 @@ async def run_scan_job(
                 )
             await session.commit()
 
+        # 9. Build executive PDF report (INV-09 containment) and dispatch notifications
+        report_storage_key: str | None = None
+        notification_stats: dict[str, int] = {"delivered": 0, "failed": 0, "skipped": 0}
+        if final_status in {"completed", "partial"}:
+            try:
+                built_report = await _build_and_persist_pdf_report(
+                    session_factory=session_factory,
+                    report_storage=report_storage,
+                    organization_id=org_uuid,
+                    domain_id=domain_uuid,
+                    scan_job_id=job_uuid,
+                    hostname=hostname,
+                    score=score,
+                    summary=summary,
+                    generated_at=completed_at,
+                )
+                report_storage_key = built_report.storage_key
+            except RenderContainmentViolationError as exc:
+                logger.critical(
+                    "pdf_render_containment_violation",
+                    error=str(exc),
+                )
+                async with session_factory() as err_session:
+                    await err_session.execute(
+                        update(scan_jobs_table)
+                        .where(
+                            scan_jobs_table.c.organization_id == org_uuid,
+                            scan_jobs_table.c.id == job_uuid,
+                        )
+                        .values(
+                            error_code="RENDER_CONTAINMENT_VIOLATION",
+                            error_message=redact_text(str(exc), max_length=500),
+                        )
+                    )
+                    await err_session.commit()
+            except Exception as exc:
+                logger.warning(
+                    "pdf_report_generation_failed",
+                    error_type=type(exc).__name__,
+                )
+
+            try:
+                async with session_factory() as notify_session:
+                    notification_stats = await notifier.dispatch_scan_completed(
+                        notify_session,
+                        organization_id=org_uuid,
+                        scan_job_id=job_uuid,
+                        domain_hostname=hostname,
+                        score=score,
+                        findings_summary=summary,
+                    )
+                    await notify_session.commit()
+            except Exception as exc:
+                logger.warning(
+                    "notification_dispatch_error",
+                    error_type=type(exc).__name__,
+                )
+
         logger.info(
             "scan_job_finished",
             status=final_status,
             score=score,
             triaged_count=triaged_count,
             diff_stats=diff_stats,
+            report_storage_key=report_storage_key,
+            notification_stats=notification_stats,
         )
         return {
             "status": final_status,
@@ -507,6 +740,8 @@ async def run_scan_job(
             "summary": summary,
             "diff_stats": diff_stats,
             "triaged_count": triaged_count,
+            "report_storage_key": report_storage_key,
+            "notification_stats": notification_stats,
         }
     finally:
         structlog.contextvars.clear_contextvars()
@@ -533,6 +768,13 @@ async def startup(ctx: dict[str, Any]) -> None:
     ctx["session_factory"] = create_worker_session_factory(engine)
     ctx["redis_client"] = redis_client
     ctx["ai_pipeline"] = AITriagePipeline(cache=ai_cache, provider=ai_provider)
+    ctx["report_storage"] = LocalFileReportStorage(Path(settings.reports_dir))
+    ctx["notifier"] = NotificationDispatcher(
+        channel_encryption_key=settings.channel_encryption_key,
+        env=settings.env,
+        resend_api_key=settings.resend_api_key,
+        resend_from_email=settings.resend_from_email,
+    )
     ctx["plugins"] = build_default_plugins()
     logger.info(
         "scanner_worker_started",

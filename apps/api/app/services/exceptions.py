@@ -38,6 +38,22 @@ class FindingNotFoundError(Exception):
     """Raised when a requested finding does not exist within the organization."""
 
 
+class ReportNotFoundError(Exception):
+    """Raised when a generated scan report does not exist or cannot be located."""
+
+
+class ReportIntegrityError(Exception):
+    """Raised when a stored PDF report fails SHA-256 or magic-header integrity checks."""
+
+
+class NotificationChannelNotFoundError(Exception):
+    """Raised when a notification channel does not exist within the organization."""
+
+
+class InvalidNotificationConfigError(Exception):
+    """Raised when a notification channel payload fails schema or format validation."""
+
+
 class PassiveCheckTimeoutError(Exception):
     """Raised when the passive public security check exceeds its wall-clock budget (504)."""
 

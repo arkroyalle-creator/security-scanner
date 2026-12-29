@@ -7,7 +7,11 @@ from fastapi import Request
 from pydantic import Field, PostgresDsn, RedisDsn, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from app.core.crypto import EnvelopeCryptoError, decode_aes256_key
+
 _DEFAULT_DEV_IP_HASH_SALT = "dev-only-change-me-ip-hash-salt-32chars"
+# base64url("dev-only-32-byte-aes256-gcm-key!") — strictly rejected outside ENV=development
+_DEFAULT_DEV_CHANNEL_ENCRYPTION_KEY = "ZGV2LW9ubHktMzItYnl0ZS1hZXMyNTYtZ2NtLWtleSE="
 
 
 class Settings(BaseSettings):
@@ -41,6 +45,10 @@ class Settings(BaseSettings):
     public_scan_timeout_seconds: float = Field(default=5.0, gt=0.0, le=30.0)
     ip_hash_salt: str = Field(default=_DEFAULT_DEV_IP_HASH_SALT, min_length=16)
 
+    # Reports & Notification Channel Envelope Encryption (v4.0)
+    channel_encryption_key: str = Field(default=_DEFAULT_DEV_CHANNEL_ENCRYPTION_KEY)
+    reports_dir: str = "/var/lib/secscan/reports"
+
     @field_validator("supabase_jwks_url", "supabase_jwt_issuer", mode="before")
     @classmethod
     def _empty_str_to_none(cls, value: object) -> object:
@@ -57,6 +65,16 @@ class Settings(BaseSettings):
                 "DATABASE_URL must use the 'postgresql+asyncpg' async driver scheme",
             )
         return value
+
+    @field_validator("channel_encryption_key")
+    @classmethod
+    def validate_channel_encryption_key(cls, value: str) -> str:
+        """Ensure CHANNEL_ENCRYPTION_KEY decodes to a valid 32-byte AES-256 key."""
+        try:
+            decode_aes256_key(value)
+        except EnvelopeCryptoError as exc:
+            raise ValueError(str(exc)) from exc
+        return value.strip()
 
     @model_validator(mode="after")
     def validate_security_invariants(self) -> "Settings":
@@ -81,6 +99,11 @@ class Settings(BaseSettings):
                 raise ValueError(
                     "IP_HASH_SALT must be set to a unique production secret when "
                     "ENV != 'development'",
+                )
+            if self.channel_encryption_key == _DEFAULT_DEV_CHANNEL_ENCRYPTION_KEY:
+                raise ValueError(
+                    "CHANNEL_ENCRYPTION_KEY must be set to a unique 32-byte base64url key "
+                    "when ENV != 'development'",
                 )
 
         return self

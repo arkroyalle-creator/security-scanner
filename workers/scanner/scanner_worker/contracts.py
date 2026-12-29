@@ -9,6 +9,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from scanner_worker.urlnorm import normalize_url
+
 Severity = Literal["critical", "high", "medium", "low", "info"]
 AssetType = Literal["subdomain", "http_service", "api_endpoint", "ip_address"]
 
@@ -42,11 +44,16 @@ class UnifiedFinding(BaseModel):
     evidence: dict[str, Any] = Field(default_factory=dict)
     remediation_summary: str = Field(..., min_length=1)
 
+    @property
+    def normalized_target(self) -> str:
+        """Canonical normalized location URL (§5.4)."""
+        return normalize_url(self.location)
+
     def fingerprint(self) -> str:
-        """Compute deterministic SHA-256 deduplication key for finding lifecycle diffs."""
+        """Compute deterministic SHA-256 deduplication key using normalized URLs (§5.4)."""
         canonical = (
-            f"{self.plugin_id}:{self.asset_value.lower()}:"
-            f"{self.check_id}:{self.location.lower()}"
+            f"{self.plugin_id}:{normalize_url(self.asset_value)}:"
+            f"{self.check_id}:{self.normalized_target}"
         )
         return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 

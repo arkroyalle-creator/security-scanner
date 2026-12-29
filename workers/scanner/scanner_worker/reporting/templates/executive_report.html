@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="{{ report_language }}" dir="{{ 'rtl' if report_language in ('ar', 'ckb') else 'ltr' }}">
+<head>
+  <meta charset="utf-8" />
+  <title>SecScan Security Report - {{ domain_hostname }}</title>
+  <style>
+    @page {
+      size: A4;
+      margin: 18mm 16mm 18mm 16mm;
+    }
+    body {
+      font-family: "DejaVu Sans", "Noto Sans", "Noto Sans Arabic", sans-serif;
+      font-size: 10pt;
+      line-height: 1.45;
+      color: #1f2937;
+      margin: 0;
+      padding: 0;
+    }
+    .header {
+      border-bottom: 2px solid #0f172a;
+      padding-bottom: 12px;
+      margin-bottom: 16px;
+    }
+    .brand {
+      font-size: 11pt;
+      font-weight: 700;
+      color: #1d4ed8;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+    }
+    h1 {
+      font-size: 18pt;
+      margin: 6px 0 4px 0;
+      color: #0f172a;
+    }
+    .meta {
+      font-size: 9pt;
+      color: #4b5563;
+    }
+    .score-banner {
+      background-color: #f8fafc;
+      border: 1px solid #cbd5e1;
+      border-radius: 6px;
+      padding: 12px 14px;
+      margin-bottom: 16px;
+    }
+    .score-value {
+      font-size: 22pt;
+      font-weight: 700;
+      color: #0f172a;
+    }
+    .grade-badge {
+      display: inline-block;
+      padding: 2px 10px;
+      border-radius: 4px;
+      background-color: #1d4ed8;
+      color: #ffffff;
+      font-weight: 700;
+      font-size: 12pt;
+      margin-left: 8px;
+    }
+    .summary-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-bottom: 18px;
+    }
+    .summary-table th,
+    .summary-table td {
+      border: 1px solid #cbd5e1;
+      padding: 6px 8px;
+      text-align: center;
+      font-size: 9pt;
+    }
+    .summary-table th {
+      background-color: #f1f5f9;
+      font-weight: 700;
+    }
+    .sev-critical { color: #991b1b; font-weight: 700; }
+    .sev-high { color: #c2410c; font-weight: 700; }
+    .sev-medium { color: #a16207; font-weight: 700; }
+    .sev-low { color: #1d4ed8; font-weight: 700; }
+    .sev-info { color: #475569; font-weight: 700; }
+    h2 {
+      font-size: 13pt;
+      color: #0f172a;
+      border-bottom: 1px solid #e2e8f0;
+      padding-bottom: 4px;
+      margin: 18px 0 10px 0;
+    }
+    .overview-box {
+      background-color: #f8fafc;
+      border-left: 3px solid #1d4ed8;
+      padding: 10px 12px;
+      margin-bottom: 16px;
+    }
+    .finding-card {
+      border: 1px solid #cbd5e1;
+      border-radius: 6px;
+      padding: 10px 12px;
+      margin-bottom: 12px;
+      page-break-inside: avoid;
+    }
+    .finding-header {
+      margin-bottom: 6px;
+    }
+    .finding-title {
+      font-size: 11pt;
+      font-weight: 700;
+      color: #0f172a;
+    }
+    .finding-meta {
+      font-size: 8.5pt;
+      color: #475569;
+      margin-bottom: 6px;
+    }
+    .section-label {
+      font-weight: 700;
+      font-size: 9pt;
+      color: #1e293b;
+      margin-top: 6px;
+    }
+    ol.steps {
+      margin: 4px 0 6px 18px;
+      padding: 0;
+    }
+    pre.code-block {
+      background-color: #0f172a;
+      color: #f8fafc;
+      padding: 8px 10px;
+      border-radius: 4px;
+      font-family: "DejaVu Sans Mono", monospace;
+      font-size: 8pt;
+      white-space: pre-wrap;
+      word-break: break-word;
+      margin: 4px 0;
+    }
+    pre.evidence-block {
+      background-color: #f1f5f9;
+      color: #1e293b;
+      padding: 6px 8px;
+      border-radius: 4px;
+      font-family: "DejaVu Sans Mono", monospace;
+      font-size: 8pt;
+      white-space: pre-wrap;
+      word-break: break-word;
+      margin: 4px 0;
+    }
+    .footer {
+      margin-top: 20px;
+      padding-top: 8px;
+      border-top: 1px solid #cbd5e1;
+      font-size: 8pt;
+      color: #64748b;
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div class="brand">SecScan Continuous Security Report</div>
+    <h1>{{ organization_name }} &mdash; {{ domain_hostname }}</h1>
+    <div class="meta">
+      Scan ID: {{ scan_job_id }} | Generated (UTC): {{ generated_at }} | Language: {{ report_language }}
+    </div>
+  </div>
+
+  <div class="score-banner">
+    <span class="score-value">{{ security_score }} / 100</span>
+    <span class="grade-badge">Grade {{ security_grade }}</span>
+  </div>
+
+  <table class="summary-table">
+    <thead>
+      <tr>
+        <th class="sev-critical">Critical</th>
+        <th class="sev-high">High</th>
+        <th class="sev-medium">Medium</th>
+        <th class="sev-low">Low</th>
+        <th class="sev-info">Info</th>
+        <th>Total Open</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>{{ severity_counts.critical }}</td>
+        <td>{{ severity_counts.high }}</td>
+        <td>{{ severity_counts.medium }}</td>
+        <td>{{ severity_counts.low }}</td>
+        <td>{{ severity_counts.info }}</td>
+        <td>{{ severity_counts.total }}</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2>Executive Overview</h2>
+  <div class="overview-box">
+    {{ executive_overview }}
+  </div>
+
+  <h2>Prioritized Security Findings ({{ findings|length }})</h2>
+  {% if not findings %}
+    <p>No open vulnerabilities were detected during this scan.</p>
+  {% else %}
+    {% for item in findings %}
+      <div class="finding-card">
+        <div class="finding-header">
+          <span class="sev-{{ item.severity }}">[{{ item.severity|upper }}]</span>
+          <span class="finding-title">{{ item.title }}</span>
+        </div>
+        <div class="finding-meta">
+          Plugin: {{ item.plugin_id }} | Target: {{ item.target }} | CWE: {{ item.cwe_id or 'N/A' }} | Status: {{ item.status }}
+        </div>
+        <div class="section-label">Executive Summary</div>
+        <div>{{ item.executive_summary }}</div>
+        <div class="section-label">Business Risk</div>
+        <div>{{ item.business_risk }}</div>
+        <div class="section-label">Remediation Steps</div>
+        <ol class="steps">
+          {% for step in item.remediation_steps %}
+            <li>{{ step }}</li>
+          {% endfor %}
+        </ol>
+        {% if item.code_fix_snippet %}
+          <div class="section-label">Code / Configuration Fix</div>
+          <pre class="code-block">{{ item.code_fix_snippet }}</pre>
+        {% endif %}
+        <div class="section-label">Redacted Evidence</div>
+        <pre class="evidence-block">{{ item.evidence_text }}</pre>
+      </div>
+    {% endfor %}
+  {% endif %}
+
+  <div class="footer">
+    Generated deterministically by SecScan PDF Engine (zero external network fetches permitted during rendering).
+  </div>
+</body>
+</html>

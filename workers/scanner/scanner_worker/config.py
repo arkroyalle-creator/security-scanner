@@ -1,10 +1,14 @@
-"""Fail-fast worker configuration enforcing asyncpg, mock target, and AI provider guardrails."""
+"""Fail-fast worker configuration enforcing asyncpg, mock target, AI, and crypto guardrails."""
 
 from functools import lru_cache
 from typing import Literal
 
 from pydantic import Field, PostgresDsn, RedisDsn, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from scanner_worker.reporting.crypto import EnvelopeCryptoError, decode_aes256_key
+
+_DEFAULT_DEV_CHANNEL_ENCRYPTION_KEY = "ZGV2LW9ubHktMzItYnl0ZS1hZXMyNTYtZ2NtLWtleSE="
 
 
 class WorkerSettingsConfig(BaseSettings):
@@ -36,6 +40,12 @@ class WorkerSettingsConfig(BaseSettings):
     ai_cache_ttl_seconds: int = Field(default=2_592_000, ge=60, le=31_536_000)
     ai_max_concurrency: int = Field(default=3, ge=1, le=20)
 
+    # PDF Reporting & Notifications (v4.0)
+    channel_encryption_key: str = Field(default=_DEFAULT_DEV_CHANNEL_ENCRYPTION_KEY)
+    reports_dir: str = "/var/lib/secscan/reports"
+    resend_api_key: str | None = None
+    resend_from_email: str = "alerts@secscan.io"
+
     @property
     def mock_target_hosts(self) -> frozenset[str]:
         """Parsed lowercase set of dev-only mock target hostnames."""
@@ -45,7 +55,7 @@ class WorkerSettingsConfig(BaseSettings):
             if item.strip()
         )
 
-    @field_validator("gemini_api_key", mode="before")
+    @field_validator("gemini_api_key", "resend_api_key", mode="before")
     @classmethod
     def _empty_str_to_none(cls, value: object) -> object:
         if isinstance(value, str) and not value.strip():
@@ -62,15 +72,33 @@ class WorkerSettingsConfig(BaseSettings):
             )
         return value
 
+    @field_validator("channel_encryption_key")
+    @classmethod
+    def validate_channel_encryption_key(cls, value: str) -> str:
+        """Ensure CHANNEL_ENCRYPTION_KEY decodes to 32 bytes for AES-256-GCM."""
+        try:
+            decode_aes256_key(value)
+        except EnvelopeCryptoError as exc:
+            raise ValueError(str(exc)) from exc
+        return value.strip()
+
     @model_validator(mode="after")
     def validate_security_and_ai_invariants(self) -> "WorkerSettingsConfig":
-        """Enforce dev-only mock target opt-in and fail-fast Gemini API key requirement."""
+        """Enforce dev-only opt-ins and fail-fast key requirements."""
         if self.mock_target_hosts and self.env != "development":
             raise ValueError(
                 "ALLOW_MOCK_TARGET_HOSTS is strictly forbidden outside ENV=development",
             )
         if self.ai_provider == "gemini" and not self.gemini_api_key:
             raise ValueError("GEMINI_API_KEY is required when AI_PROVIDER='gemini'")
+        if (
+            self.env != "development"
+            and self.channel_encryption_key == _DEFAULT_DEV_CHANNEL_ENCRYPTION_KEY
+        ):
+            raise ValueError(
+                "CHANNEL_ENCRYPTION_KEY must be set to a unique 32-byte base64url key "
+                "when ENV != 'development'",
+            )
         return self
 
 

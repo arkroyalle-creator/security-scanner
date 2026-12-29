@@ -156,6 +156,7 @@ def _build_public_app(
         public_scan_cache_ttl_seconds=600,
         public_scan_timeout_seconds=timeout_seconds,
         ip_hash_salt=_TEST_SALT,
+        channel_encryption_key="dGVzdC1zdWl0ZS0zMi1ieXRlLWFlczI1Ni1rZXktMDE=",
     )
     app = create_app(settings=settings)
 

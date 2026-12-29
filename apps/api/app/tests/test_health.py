@@ -84,6 +84,7 @@ def _build_test_app(
         supabase_jwks_url="https://auth.example.test/.well-known/jwks.json",
         supabase_jwt_issuer="https://auth.example.test/auth/v1",
         ip_hash_salt="test-suite-unique-salt-value-0123456789",
+        channel_encryption_key="dGVzdC1zdWl0ZS0zMi1ieXRlLWFlczI1Ni1rZXktMDE=",
     )
     app = create_app(settings=settings)
     app.dependency_overrides[get_redis] = lambda: redis_stub

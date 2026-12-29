@@ -1,0 +1,242 @@
+"""WeasyPrint executive PDF builder with strict deny-all renderer containment (INV-09)."""
+
+import hashlib
+import json
+import os
+import tempfile
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Literal, Protocol, runtime_checkable
+from uuid import UUID
+
+import weasyprint
+from jinja2 import Environment, FileSystemLoader, select_autoescape
+from pydantic import BaseModel, ConfigDict, Field
+
+from scanner_worker.reporting.sanitize import (
+    DenyAllURLFetcher,
+    RenderContainmentViolationError,
+    strip_dangerous_text,
+)
+
+_TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
+
+
+class ReportFindingEntry(BaseModel):
+    """Sanitized finding entry passed to the autoescaped Jinja2 PDF template."""
+
+    model_config = ConfigDict(frozen=True)
+
+    title: str
+    severity: Literal["critical", "high", "medium", "low", "info"]
+    plugin_id: str
+    target: str
+    cwe_id: str | None = None
+    status: str = "open"
+    executive_summary: str
+    business_risk: str
+    remediation_steps: list[str] = Field(default_factory=list)
+    code_fix_snippet: str | None = None
+    evidence: dict[str, Any] = Field(default_factory=dict)
+
+
+class ExecutiveReportData(BaseModel):
+    """Complete structured data rendered into an executive PDF report."""
+
+    model_config = ConfigDict(frozen=True)
+
+    organization_id: UUID
+    organization_name: str
+    domain_hostname: str
+    scan_job_id: UUID
+    generated_at: datetime
+    report_language: Literal["en", "ar", "ckb"] = "en"
+    security_score: int = Field(..., ge=0, le=100)
+    severity_counts: dict[str, int]
+    executive_overview: str
+    findings: list[ReportFindingEntry] = Field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class BuiltReportResult:
+    """Result returned after rendering, validating, and storing an executive PDF."""
+
+    storage_key: str
+    sha256_hash: str
+    file_size_bytes: int
+    pdf_bytes: bytes
+    blocked_fetch_attempts: int
+
+
+@runtime_checkable
+class ReportStorageProtocol(Protocol):
+    """Injectable binary storage backend for generated PDF reports."""
+
+    def save_pdf(
+        self,
+        *,
+        organization_id: UUID,
+        scan_job_id: UUID,
+        pdf_bytes: bytes,
+    ) -> tuple[str, str, int]:
+        """Persist pdf_bytes and return (storage_key, sha256_hex, file_size_bytes)."""
+
+
+class LocalFileReportStorage:
+    """Path-traversal-safe local filesystem PDF report storage."""
+
+    def __init__(self, base_dir: Path) -> None:
+        self._base_dir = base_dir.resolve()
+
+    def _safe_resolve(self, storage_key: str) -> Path:
+        candidate = (self._base_dir / storage_key).resolve()
+        if not candidate.is_relative_to(self._base_dir):
+            raise ValueError(f"Path traversal blocked for storage key: {storage_key!r}")
+        return candidate
+
+    def save_pdf(
+        self,
+        *,
+        organization_id: UUID,
+        scan_job_id: UUID,
+        pdf_bytes: bytes,
+    ) -> tuple[str, str, int]:
+        storage_key = f"{organization_id}/{scan_job_id}.pdf"
+        target_path = self._safe_resolve(storage_key)
+        target_path.parent.mkdir(mode=0o750, parents=True, exist_ok=True)
+
+        fd, tmp_name = tempfile.mkstemp(
+            prefix=".report-",
+            suffix=".tmp",
+            dir=str(target_path.parent),
+        )
+        try:
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(pdf_bytes)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.chmod(tmp_name, 0o640)
+            os.replace(tmp_name, target_path)
+        except Exception:
+            if os.path.exists(tmp_name):
+                os.unlink(tmp_name)
+            raise
+
+        digest = hashlib.sha256(pdf_bytes).hexdigest()
+        return (storage_key, digest, len(pdf_bytes))
+
+
+def _score_to_grade(score: int) -> str:
+    if score >= 95:
+        return "A+"
+    if score >= 85:
+        return "A"
+    if score >= 75:
+        return "B"
+    if score >= 60:
+        return "C"
+    if score >= 45:
+        return "D"
+    return "F"
+
+
+def _create_jinja_env() -> Environment:
+    return Environment(
+        loader=FileSystemLoader(str(_TEMPLATES_DIR)),
+        autoescape=select_autoescape(["html", "xml"]),
+    )
+
+
+def render_report_html(data: ExecutiveReportData) -> str:
+    """Render sanitized executive report data to HTML via autoescaped Jinja2."""
+    env = _create_jinja_env()
+    template = env.get_template("executive_report.html")
+
+    sanitized_findings: list[dict[str, Any]] = []
+    for item in data.findings:
+        evidence_raw = json.dumps(item.evidence, indent=2, sort_keys=True, default=str)
+        sanitized_findings.append({
+            "title": strip_dangerous_text(item.title, max_len=300),
+            "severity": item.severity,
+            "plugin_id": strip_dangerous_text(item.plugin_id, max_len=100),
+            "target": strip_dangerous_text(item.target, max_len=300),
+            "cwe_id": strip_dangerous_text(item.cwe_id, max_len=40) if item.cwe_id else None,
+            "status": strip_dangerous_text(item.status, max_len=40),
+            "executive_summary": strip_dangerous_text(item.executive_summary, max_len=600),
+            "business_risk": strip_dangerous_text(item.business_risk, max_len=500),
+            "remediation_steps": [
+                strip_dangerous_text(step, max_len=400) for step in item.remediation_steps
+            ],
+            "code_fix_snippet": (
+                strip_dangerous_text(item.code_fix_snippet, max_len=2000)
+                if item.code_fix_snippet
+                else None
+            ),
+            "evidence_text": strip_dangerous_text(evidence_raw, max_len=1500),
+        })
+
+    counts = {
+        "critical": int(data.severity_counts.get("critical", 0)),
+        "high": int(data.severity_counts.get("high", 0)),
+        "medium": int(data.severity_counts.get("medium", 0)),
+        "low": int(data.severity_counts.get("low", 0)),
+        "info": int(data.severity_counts.get("info", 0)),
+        "total": int(data.severity_counts.get("total", len(data.findings))),
+    }
+
+    return template.render(
+        organization_name=strip_dangerous_text(data.organization_name, max_len=150),
+        domain_hostname=strip_dangerous_text(data.domain_hostname, max_len=253),
+        scan_job_id=str(data.scan_job_id),
+        generated_at=data.generated_at.strftime("%Y-%m-%d %H:%M:%S UTC"),
+        report_language=data.report_language,
+        security_score=data.security_score,
+        security_grade=_score_to_grade(data.security_score),
+        severity_counts=counts,
+        executive_overview=strip_dangerous_text(data.executive_overview, max_len=1200),
+        findings=sanitized_findings,
+    )
+
+
+def compile_html_to_pdf(
+    html: str,
+    *,
+    url_fetcher: DenyAllURLFetcher | None = None,
+) -> tuple[bytes, DenyAllURLFetcher]:
+    """Compile HTML to PDF with strict DenyAllURLFetcher enforcement (INV-09)."""
+    fetcher = url_fetcher if url_fetcher is not None else DenyAllURLFetcher()
+    pdf_bytes: bytes = weasyprint.HTML(string=html, url_fetcher=fetcher).write_pdf()
+
+    # Defense-in-depth: fail closed even if WeasyPrint catches a resource fetcher exception.
+    if fetcher.blocked_attempts > 0:
+        raise RenderContainmentViolationError(
+            f"PDF renderer attempted {fetcher.blocked_attempts} forbidden external fetch(es): "
+            f"{', '.join(fetcher.blocked_urls)}",
+        )
+    if not pdf_bytes.startswith(b"%PDF-"):
+        raise RuntimeError("Generated PDF output is missing the %PDF- magic header.")
+    return (pdf_bytes, fetcher)
+
+
+def build_executive_pdf(
+    data: ExecutiveReportData,
+    *,
+    storage: ReportStorageProtocol,
+    url_fetcher: DenyAllURLFetcher | None = None,
+) -> BuiltReportResult:
+    """Render autoescaped HTML, compile PDF under deny-all containment, and persist to storage."""
+    html = render_report_html(data)
+    pdf_bytes, fetcher = compile_html_to_pdf(html, url_fetcher=url_fetcher)
+    storage_key, sha256_hash, file_size_bytes = storage.save_pdf(
+        organization_id=data.organization_id,
+        scan_job_id=data.scan_job_id,
+        pdf_bytes=pdf_bytes,
+    )
+    return BuiltReportResult(
+        storage_key=storage_key,
+        sha256_hash=sha256_hash,
+        file_size_bytes=file_size_bytes,
+        pdf_bytes=pdf_bytes,
+        blocked_fetch_attempts=fetcher.blocked_attempts,
+    )

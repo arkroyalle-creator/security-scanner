@@ -30,8 +30,12 @@ from app.services.exceptions import (
     DomainNotVerifiedError,
     DomainVerificationFailedError,
     FindingNotFoundError,
+    InvalidNotificationConfigError,
+    NotificationChannelNotFoundError,
     PassiveCheckTimeoutError,
     QuotaExceededError,
+    ReportIntegrityError,
+    ReportNotFoundError,
     ScanNotFoundError,
     ScanStateConflictError,
 )
@@ -291,6 +295,49 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             detail=str(exc),
         )
 
+    async def report_not_found_handler(request: Request, exc: Exception) -> JSONResponse:
+        return _problem_response(
+            request,
+            status_code=status.HTTP_404_NOT_FOUND,
+            problem_type="urn:secscan:error:report-not-found",
+            title="Scan Report Not Found",
+            detail=str(exc),
+        )
+
+    async def report_integrity_handler(request: Request, exc: Exception) -> JSONResponse:
+        logger.error("report_integrity_failure", detail=str(exc))
+        return _problem_response(
+            request,
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            problem_type="urn:secscan:error:report-integrity-error",
+            title="Report Integrity Verification Failed",
+            detail="Stored report artifact failed integrity verification.",
+        )
+
+    async def notification_channel_not_found_handler(
+        request: Request,
+        exc: Exception,
+    ) -> JSONResponse:
+        return _problem_response(
+            request,
+            status_code=status.HTTP_404_NOT_FOUND,
+            problem_type="urn:secscan:error:notification-channel-not-found",
+            title="Notification Channel Not Found",
+            detail=str(exc),
+        )
+
+    async def invalid_notification_config_handler(
+        request: Request,
+        exc: Exception,
+    ) -> JSONResponse:
+        return _problem_response(
+            request,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            problem_type="urn:secscan:error:invalid-notification-config",
+            title="Invalid Notification Configuration",
+            detail=str(exc),
+        )
+
     async def verification_failed_handler(request: Request, exc: Exception) -> JSONResponse:
         return _problem_response(
             request,
@@ -323,6 +370,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_exception_handler(ScanNotFoundError, scan_not_found_handler)
     app.add_exception_handler(ScanStateConflictError, scan_state_conflict_handler)
     app.add_exception_handler(FindingNotFoundError, finding_not_found_handler)
+    app.add_exception_handler(ReportNotFoundError, report_not_found_handler)
+    app.add_exception_handler(ReportIntegrityError, report_integrity_handler)
+    app.add_exception_handler(
+        NotificationChannelNotFoundError,
+        notification_channel_not_found_handler,
+    )
+    app.add_exception_handler(
+        InvalidNotificationConfigError,
+        invalid_notification_config_handler,
+    )
     app.add_exception_handler(DomainVerificationFailedError, verification_failed_handler)
     app.add_exception_handler(Exception, unhandled_exception_handler)
 

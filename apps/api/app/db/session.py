@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import AsyncIterator
 from typing import Protocol, runtime_checkable
+from uuid import UUID
 
 from fastapi import Request
 from sqlalchemy import text
@@ -56,6 +57,14 @@ async def get_db(request: Request) -> AsyncIterator[AsyncSession]:
         raise RuntimeError("Database provider is not initialized on app.state")
     async with provider.session_factory() as session:
         yield session
+
+
+async def set_tenant_rls_context(session: AsyncSession, organization_id: UUID) -> None:
+    """Bind transaction-local GUC app.current_org_id for PostgreSQL RLS defense-in-depth."""
+    await session.execute(
+        text("SELECT set_config('app.current_org_id', :org_id, true)"),
+        {"org_id": str(organization_id)},
+    )
 
 
 async def _execute_select_one(engine: AsyncEngine) -> bool:

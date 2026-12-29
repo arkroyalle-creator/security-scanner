@@ -109,6 +109,7 @@ async def persist_scan_results(
                     first_scan_id=scan_job_id,
                     last_scan_id=scan_job_id,
                     fingerprint=fp,
+                    normalized_target=finding.normalized_target,
                     plugin_id=finding.plugin_id,
                     title=finding.title,
                     severity=finding.severity,
@@ -154,6 +155,7 @@ async def persist_scan_results(
                     last_seen_at=now,
                     last_scan_id=scan_job_id,
                     asset_id=matched_asset_id,
+                    normalized_target=finding.normalized_target,
                     evidence=redacted_evidence,
                 )
             )
@@ -184,6 +186,7 @@ async def persist_scan_results(
                     last_seen_at=now,
                     last_scan_id=scan_job_id,
                     asset_id=matched_asset_id,
+                    normalized_target=finding.normalized_target,
                     evidence=redacted_evidence,
                 )
             )

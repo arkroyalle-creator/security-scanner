@@ -75,6 +75,7 @@ def _make_settings(*, env: str = "production", jwt_dev_bypass: bool = False) -> 
         jwks_cache_ttl_seconds=3600,
         jwt_dev_bypass=jwt_dev_bypass,
         ip_hash_salt="test-suite-unique-salt-value-0123456789",
+        channel_encryption_key="dGVzdC1zdWl0ZS0zMi1ieXRlLWFlczI1Ni1rZXktMDE=",
     )
 
 
@@ -335,6 +336,10 @@ def test_settings_fail_fast_in_production_for_missing_jwks_issuer_salt_or_dev_by
     monkeypatch.delenv("SUPABASE_JWKS_URL", raising=False)
     monkeypatch.delenv("SUPABASE_JWT_ISSUER", raising=False)
     monkeypatch.setenv("IP_HASH_SALT", "prod-unique-random-salt-0123456789")
+    monkeypatch.setenv(
+        "CHANNEL_ENCRYPTION_KEY",
+        "dGVzdC1zdWl0ZS0zMi1ieXRlLWFlczI1Ni1rZXktMDE=",
+    )
     monkeypatch.setenv("JWT_DEV_BYPASS", "false")
 
     # Missing SUPABASE_JWKS_URL -> ValidationError.
@@ -355,6 +360,15 @@ def test_settings_fail_fast_in_production_for_missing_jwks_issuer_salt_or_dev_by
     # Default dev IP_HASH_SALT in production -> ValidationError.
     monkeypatch.setenv("JWT_DEV_BYPASS", "false")
     monkeypatch.setenv("IP_HASH_SALT", "dev-only-change-me-ip-hash-salt-32chars")
+    with pytest.raises(ValidationError):
+        IsolatedSettings()
+
+    # Default dev CHANNEL_ENCRYPTION_KEY in production -> ValidationError.
+    monkeypatch.setenv("IP_HASH_SALT", "prod-unique-random-salt-0123456789")
+    monkeypatch.setenv(
+        "CHANNEL_ENCRYPTION_KEY",
+        "ZGV2LW9ubHktMzItYnl0ZS1hZXMyNTYtZ2NtLWtleSE=",
+    )
     with pytest.raises(ValidationError):
         IsolatedSettings()
 

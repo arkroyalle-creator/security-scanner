@@ -59,6 +59,11 @@ class Finding(Base):
             "domain_id",
             "status",
         ),
+        Index(
+            "idx_findings_domain_norm_target",
+            "domain_id",
+            "normalized_target",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -92,6 +97,7 @@ class Finding(Base):
         nullable=True,
     )
     fingerprint: Mapped[str] = mapped_column(Text, nullable=False)
+    normalized_target: Mapped[str | None] = mapped_column(Text, nullable=True)
     plugin_id: Mapped[str] = mapped_column(Text, nullable=False)
     title: Mapped[str] = mapped_column(Text, nullable=False)
     severity: Mapped[str] = mapped_column(Text, nullable=False)
