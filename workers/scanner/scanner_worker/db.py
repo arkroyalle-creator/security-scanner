@@ -1,0 +1,137 @@
+"""Standalone SQLAlchemy 2.0 async engine and core table definitions for scanner_worker."""
+
+from sqlalchemy import (
+    Boolean,
+    Column,
+    DateTime,
+    MetaData,
+    Numeric,
+    SmallInteger,
+    Table,
+    Text,
+)
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID
+from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
+from sqlalchemy.pool import NullPool
+
+from scanner_worker.config import WorkerSettingsConfig
+
+metadata = MetaData()
+
+domains_table = Table(
+    "domains",
+    metadata,
+    Column("id", PG_UUID(as_uuid=True), primary_key=True),
+    Column("organization_id", PG_UUID(as_uuid=True), nullable=False),
+    Column("hostname", Text, nullable=False),
+    Column("is_verified", Boolean, nullable=False),
+    Column("verified_at", DateTime(timezone=True), nullable=True),
+    Column("verification_expires_at", DateTime(timezone=True), nullable=True),
+    Column("last_security_score", SmallInteger, nullable=True),
+)
+
+scan_jobs_table = Table(
+    "scan_jobs",
+    metadata,
+    Column("id", PG_UUID(as_uuid=True), primary_key=True),
+    Column("organization_id", PG_UUID(as_uuid=True), nullable=False),
+    Column("domain_id", PG_UUID(as_uuid=True), nullable=False),
+    Column("trigger_type", Text, nullable=False),
+    Column("status", Text, nullable=False),
+    Column("score", SmallInteger, nullable=True),
+    Column("findings_summary", JSONB, nullable=False),
+    Column("error_code", Text, nullable=True),
+    Column("error_message", Text, nullable=True),
+    Column("started_at", DateTime(timezone=True), nullable=True),
+    Column("completed_at", DateTime(timezone=True), nullable=True),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+)
+
+assets_table = Table(
+    "assets",
+    metadata,
+    Column("id", PG_UUID(as_uuid=True), primary_key=True),
+    Column("organization_id", PG_UUID(as_uuid=True), nullable=False),
+    Column("domain_id", PG_UUID(as_uuid=True), nullable=False),
+    Column("asset_type", Text, nullable=False),
+    Column("value", Text, nullable=False),
+    Column("ip_addresses", JSONB, nullable=False),
+    Column("ports", JSONB, nullable=False),
+    Column("tech_stack", JSONB, nullable=False),
+    Column("is_active", Boolean, nullable=False),
+    Column("first_seen_at", DateTime(timezone=True), nullable=False),
+    Column("last_seen_at", DateTime(timezone=True), nullable=False),
+)
+
+findings_table = Table(
+    "findings",
+    metadata,
+    Column("id", PG_UUID(as_uuid=True), primary_key=True),
+    Column("organization_id", PG_UUID(as_uuid=True), nullable=False),
+    Column("domain_id", PG_UUID(as_uuid=True), nullable=False),
+    Column("asset_id", PG_UUID(as_uuid=True), nullable=True),
+    Column("first_scan_id", PG_UUID(as_uuid=True), nullable=True),
+    Column("last_scan_id", PG_UUID(as_uuid=True), nullable=True),
+    Column("fingerprint", Text, nullable=False),
+    Column("plugin_id", Text, nullable=False),
+    Column("title", Text, nullable=False),
+    Column("severity", Text, nullable=False),
+    Column("status", Text, nullable=False),
+    Column("cvss_score", Numeric(3, 1), nullable=True),
+    Column("cwe_id", Text, nullable=True),
+    Column("owasp_category", Text, nullable=True),
+    Column("evidence", JSONB, nullable=False),
+    Column("remediation_summary", Text, nullable=True),
+    Column("ai_triage", JSONB, nullable=True),
+    Column("first_seen_at", DateTime(timezone=True), nullable=False),
+    Column("last_seen_at", DateTime(timezone=True), nullable=False),
+    Column("resolved_at", DateTime(timezone=True), nullable=True),
+)
+
+finding_events_table = Table(
+    "finding_events",
+    metadata,
+    Column("id", PG_UUID(as_uuid=True), primary_key=True),
+    Column("organization_id", PG_UUID(as_uuid=True), nullable=False),
+    Column("finding_id", PG_UUID(as_uuid=True), nullable=False),
+    Column("scan_job_id", PG_UUID(as_uuid=True), nullable=True),
+    Column("event_type", Text, nullable=False),
+    Column("actor_user_id", PG_UUID(as_uuid=True), nullable=True),
+    Column("previous_status", Text, nullable=True),
+    Column("new_status", Text, nullable=True),
+    Column("note", Text, nullable=True),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+)
+
+
+def create_worker_engine(
+    settings: WorkerSettingsConfig,
+    *,
+    use_null_pool: bool = False,
+) -> AsyncEngine:
+    """Create a non-blocking asyncpg SQLAlchemy engine for worker tasks."""
+    if use_null_pool:
+        return create_async_engine(str(settings.database_url), poolclass=NullPool)
+    return create_async_engine(
+        str(settings.database_url),
+        pool_pre_ping=True,
+        pool_size=4,
+        max_overflow=4,
+    )
+
+
+def create_worker_session_factory(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
+    """Build an async_sessionmaker bound to the worker engine."""
+    return async_sessionmaker(
+        bind=engine,
+        class_=AsyncSession,
+        expire_on_commit=False,
+        autoflush=False,
+    )

@@ -19,6 +19,7 @@ from app.core.config import Settings, get_settings
 from app.core.guardrails.domain_validator import InvalidHostnameError
 from app.core.guardrails.ssrf import SSRFBlockedError
 from app.core.logging import configure_logging, correlation_id_ctx, get_logger
+from app.core.queue import ArqScanQueue
 from app.core.rate_limit import RateLimitExceededError, ServiceUnavailableError
 from app.core.redis import create_redis_client
 from app.db.session import DatabaseSessionProvider, SqlAlchemyDbPinger, create_db_engine
@@ -26,9 +27,12 @@ from app.schemas.health import ProblemDetail
 from app.services.exceptions import (
     DomainAlreadyExistsError,
     DomainNotFoundError,
+    DomainNotVerifiedError,
     DomainVerificationFailedError,
     PassiveCheckTimeoutError,
     QuotaExceededError,
+    ScanNotFoundError,
+    ScanStateConflictError,
 )
 
 logger = get_logger(__name__)
@@ -81,15 +85,18 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings: Settings = app.state.settings
     redis_client = create_redis_client(settings)
     db_engine = create_db_engine(settings)
+    scan_queue = await ArqScanQueue.create(settings)
 
     app.state.redis = redis_client
     app.state.db = DatabaseSessionProvider(db_engine)
     app.state.db_pinger = SqlAlchemyDbPinger(db_engine)
+    app.state.scan_queue = scan_queue
 
     logger.info("api_started", app_name=settings.app_name, env=settings.env)
     try:
         yield
     finally:
+        await scan_queue.close()
         await redis_client.aclose()
         await db_engine.dispose()
         logger.info("api_stopped", app_name=settings.app_name, env=settings.env)
@@ -247,6 +254,33 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             detail=str(exc),
         )
 
+    async def domain_not_verified_handler(request: Request, exc: Exception) -> JSONResponse:
+        return _problem_response(
+            request,
+            status_code=status.HTTP_403_FORBIDDEN,
+            problem_type="urn:secscan:error:domain-not-verified",
+            title="Domain Ownership Not Verified",
+            detail=str(exc),
+        )
+
+    async def scan_not_found_handler(request: Request, exc: Exception) -> JSONResponse:
+        return _problem_response(
+            request,
+            status_code=status.HTTP_404_NOT_FOUND,
+            problem_type="urn:secscan:error:scan-not-found",
+            title="Scan Job Not Found",
+            detail=str(exc),
+        )
+
+    async def scan_state_conflict_handler(request: Request, exc: Exception) -> JSONResponse:
+        return _problem_response(
+            request,
+            status_code=status.HTTP_409_CONFLICT,
+            problem_type="urn:secscan:error:scan-state-conflict",
+            title="Scan State Conflict",
+            detail=str(exc),
+        )
+
     async def verification_failed_handler(request: Request, exc: Exception) -> JSONResponse:
         return _problem_response(
             request,
@@ -275,6 +309,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_exception_handler(QuotaExceededError, quota_exceeded_handler)
     app.add_exception_handler(DomainAlreadyExistsError, domain_exists_handler)
     app.add_exception_handler(DomainNotFoundError, domain_not_found_handler)
+    app.add_exception_handler(DomainNotVerifiedError, domain_not_verified_handler)
+    app.add_exception_handler(ScanNotFoundError, scan_not_found_handler)
+    app.add_exception_handler(ScanStateConflictError, scan_state_conflict_handler)
     app.add_exception_handler(DomainVerificationFailedError, verification_failed_handler)
     app.add_exception_handler(Exception, unhandled_exception_handler)
 

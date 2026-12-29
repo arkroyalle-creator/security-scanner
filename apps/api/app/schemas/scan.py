@@ -1,0 +1,82 @@
+"""Pydantic v2 DTOs for Scan Orchestration API v1."""
+
+from datetime import datetime
+from decimal import Decimal
+from typing import Any, Literal
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict
+
+TriggerType = Literal["manual", "scheduled", "ci_webhook"]
+FindingSeverity = Literal["critical", "high", "medium", "low", "info"]
+FindingStatus = Literal["open", "acknowledged", "fixed", "false_positive", "accepted_risk"]
+
+
+class ScanTriggerRequest(BaseModel):
+    """Request body for POST /api/v1/orgs/{org_id}/scans."""
+
+    domain_id: UUID
+    trigger_type: TriggerType = "manual"
+
+
+class ScanJobResponse(BaseModel):
+    """Serialized scan job state."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    organization_id: UUID
+    domain_id: UUID
+    trigger_type: str
+    status: str
+    score: int | None
+    findings_summary: dict[str, Any]
+    error_code: str | None
+    error_message: str | None
+    started_at: datetime | None
+    completed_at: datetime | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class ScanListResponse(BaseModel):
+    """Cursor-paginated list of organization scan jobs."""
+
+    items: list[ScanJobResponse]
+    next_cursor: datetime | None = None
+    limit: int
+
+
+class FindingResponse(BaseModel):
+    """Serialized vulnerability finding."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    organization_id: UUID
+    domain_id: UUID
+    asset_id: UUID | None
+    first_scan_id: UUID | None
+    last_scan_id: UUID | None
+    fingerprint: str
+    plugin_id: str
+    title: str
+    severity: str
+    status: str
+    cvss_score: Decimal | None
+    cwe_id: str | None
+    owasp_category: str | None
+    evidence: dict[str, Any]
+    remediation_summary: str | None
+    ai_triage: dict[str, Any] | None
+    first_seen_at: datetime
+    last_seen_at: datetime
+    resolved_at: datetime | None
+
+
+class ScanFindingsResponse(BaseModel):
+    """Filtered findings associated with a scan job."""
+
+    scan_id: UUID
+    items: list[FindingResponse]
+    limit: int

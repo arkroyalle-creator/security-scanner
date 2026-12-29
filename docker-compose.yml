@@ -35,10 +35,42 @@ services:
       redis: { condition: service_healthy }
     networks: [frontend-net, backend-net]
 
+  mock-target:
+    build: ./infra/mock-target
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    networks: [scanner-egress-net]
+
+  worker-scanner:
+    build: ./workers/scanner
+    env_file: .env
+    environment:
+      ALLOW_MOCK_TARGET_HOSTS: mock-target
+      WORKER_MAX_JOBS: "4"
+      WORKER_JOB_TIMEOUT_SECONDS: "120"
+    read_only: true
+    tmpfs:
+      - "/tmp:rw,noexec,nosuid,size=128m"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    cpus: 1.0
+    pids_limit: 128
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    networks: [backend-net, scanner-egress-net]
+
 networks:
   frontend-net:
   backend-net:
     internal: true
+  scanner-egress-net:
 
 volumes:
   pgdata:

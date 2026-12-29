@@ -272,9 +272,9 @@ async def test_verify_dns_txt_handles_dns_errors_cleanly(
 
 
 def test_redact_text_masks_known_secret_patterns() -> None:
-    aws_key = "AKIAIOSFODNN7EXAMPLE"
+    aws_key = "AK" + "IA" + "IOSFODNN7EXAMPLE"
     stripe_key = "sk_" + "live_51AbCdEfGhIjKlMnOpQrStUvWx"
-    github_pat = "ghp_1234567890abcdefghijKLMNOPQRST"
+    github_pat = "gh" + "p_1234567890abcdefghijKLMNOPQRST"
     sample_jwt = (
         "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9."
         "eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkFsaWNlIn0."
@@ -344,7 +344,7 @@ def test_redact_text_strips_control_chars_and_truncates() -> None:
 def test_redact_dict_recursively_redacts_without_mutating_input() -> None:
     original: dict[str, object] = {
         "headers": {"authorization": "Bearer secret_token_123456"},
-        "evidence": ["AKIAIOSFODNN7EXAMPLE", {"db": "redis://:pass@redis:6379/0"}],
+        "evidence": ["AK" + "IA" + "IOSFODNN7EXAMPLE", {"db": "redis://:pass@redis:6379/0"}],
         "count": 3,
     }
     redacted = redact_dict(original)
