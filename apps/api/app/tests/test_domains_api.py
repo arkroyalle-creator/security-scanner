@@ -77,6 +77,7 @@ def _build_api_app(
     session_factory: async_sessionmaker[AsyncSession],
     *,
     env: Literal["development", "staging", "production", "test"] = "test",
+    jwt_dev_bypass: bool = False,
     actor_user_id: uuid.UUID | None = None,
     dns_resolver: _ConfigurableDNSResolver | None = None,
     host_resolver: _ConfigurableHostResolver | None = None,
@@ -88,6 +89,10 @@ def _build_api_app(
         redis_url=RedisDsn("redis://localhost:6379/0"),
         database_url=PostgresDsn(str(live_settings.database_url)),
         log_level="WARNING",
+        jwt_dev_bypass=jwt_dev_bypass,
+        supabase_jwks_url="https://auth.example.test/.well-known/jwks.json",
+        supabase_jwt_issuer="https://auth.example.test/auth/v1",
+        ip_hash_salt="test-suite-unique-salt-value-0123456789",
     )
     app = create_app(settings=settings)
 
@@ -623,9 +628,33 @@ async def test_auth_x_user_id_header_fails_closed_outside_development(
                 headers={"X-User-ID": str(admin_id)},
             )
             assert resp.status_code == 401
+            assert resp.headers.get("WWW-Authenticate") == "Bearer"
 
-        # Development mode rejects missing/invalid X-User-ID (401) and non-members (403).
-        dev_app = _build_api_app(db_engine, session_factory, env="development")
+        # Development mode with JWT_DEV_BYPASS=False MUST still reject X-User-ID with 401.
+        dev_no_bypass_app = _build_api_app(
+            db_engine,
+            session_factory,
+            env="development",
+            jwt_dev_bypass=False,
+        )
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=dev_no_bypass_app),
+            base_url="http://testserver",
+        ) as dev_no_bypass_client:
+            resp = await dev_no_bypass_client.get(
+                f"/api/v1/orgs/{org_id}/domains",
+                headers={"X-User-ID": str(admin_id)},
+            )
+            assert resp.status_code == 401
+
+        # Development mode with JWT_DEV_BYPASS=True rejects missing/invalid X-User-ID (401)
+        # and non-members (403), and allows verified org members (200).
+        dev_app = _build_api_app(
+            db_engine,
+            session_factory,
+            env="development",
+            jwt_dev_bypass=True,
+        )
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=dev_app),
             base_url="http://testserver",

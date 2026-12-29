@@ -20,3 +20,11 @@ class DomainVerificationFailedError(Exception):
         super().__init__(detail)
         self.error_code = error_code
         self.detail = detail
+
+
+class PassiveCheckTimeoutError(Exception):
+    """Raised when the passive public security check exceeds its wall-clock budget (504)."""
+
+    def __init__(self, detail: str = "Passive security check timed out.") -> None:
+        super().__init__(detail)
+        self.detail = detail

@@ -1,9 +1,9 @@
-"""Async Redis client factory, FastAPI dependency, and liveness probe helper."""
+"""Async Redis client factory, FastAPI dependencies, and liveness probe helper."""
 
 import asyncio
 import inspect
 from collections.abc import Awaitable
-from typing import Protocol, runtime_checkable
+from typing import Any, Protocol, runtime_checkable
 
 from fastapi import Request
 from redis.asyncio import Redis
@@ -26,6 +26,25 @@ class AsyncRedisClient(Protocol):
         """Close underlying connections cleanly."""
 
 
+@runtime_checkable
+class AsyncRedisEvalProtocol(Protocol):
+    """Minimal async Redis protocol for atomic Lua script execution."""
+
+    def eval(self, script: str, numkeys: int, *keys_and_args: Any) -> Awaitable[Any] | Any:
+        """Execute a Lua script atomically on Redis."""
+
+
+@runtime_checkable
+class AsyncRedisCacheProtocol(Protocol):
+    """Minimal async Redis protocol for string key/value caching."""
+
+    def get(self, name: str) -> Awaitable[Any] | Any:
+        """Fetch a cached string value by key."""
+
+    def set(self, name: str, value: str, ex: int | None = None) -> Awaitable[Any] | Any:
+        """Store a cached string value with optional TTL in seconds."""
+
+
 def create_redis_client(settings: Settings) -> Redis:
     """Create a non-blocking redis.asyncio client from validated Settings."""
     client: Redis = Redis.from_url(
@@ -43,6 +62,22 @@ def get_redis(request: Request) -> AsyncRedisClient:
     client = getattr(request.app.state, "redis", None)
     if not isinstance(client, AsyncRedisClient):
         raise RuntimeError("Redis client is not initialized on app.state")
+    return client
+
+
+def get_redis_eval(request: Request) -> AsyncRedisEvalProtocol:
+    """FastAPI dependency returning the app-scoped Redis client supporting Lua eval."""
+    client = getattr(request.app.state, "redis", None)
+    if not isinstance(client, AsyncRedisEvalProtocol):
+        raise RuntimeError("Redis eval client is not initialized on app.state")
+    return client
+
+
+def get_redis_cache(request: Request) -> AsyncRedisCacheProtocol:
+    """FastAPI dependency returning the app-scoped Redis cache client."""
+    client = getattr(request.app.state, "redis", None)
+    if not isinstance(client, AsyncRedisCacheProtocol):
+        raise RuntimeError("Redis cache client is not initialized on app.state")
     return client
 
 

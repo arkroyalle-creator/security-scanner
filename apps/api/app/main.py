@@ -14,10 +14,12 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api.health import router as health_router
 from app.api.v1.router import api_v1_router
+from app.core.auth import AsyncJWKSClient, AuthenticationError
 from app.core.config import Settings, get_settings
 from app.core.guardrails.domain_validator import InvalidHostnameError
 from app.core.guardrails.ssrf import SSRFBlockedError
 from app.core.logging import configure_logging, correlation_id_ctx, get_logger
+from app.core.rate_limit import RateLimitExceededError, ServiceUnavailableError
 from app.core.redis import create_redis_client
 from app.db.session import DatabaseSessionProvider, SqlAlchemyDbPinger, create_db_engine
 from app.schemas.health import ProblemDetail
@@ -25,6 +27,7 @@ from app.services.exceptions import (
     DomainAlreadyExistsError,
     DomainNotFoundError,
     DomainVerificationFailedError,
+    PassiveCheckTimeoutError,
     QuotaExceededError,
 )
 
@@ -104,6 +107,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         lifespan=_lifespan,
     )
     app.state.settings = resolved_settings
+    app.state.jwks_client = (
+        AsyncJWKSClient(
+            resolved_settings.supabase_jwks_url,
+            cache_ttl_seconds=resolved_settings.jwks_cache_ttl_seconds,
+        )
+        if resolved_settings.supabase_jwks_url is not None
+        else None
+    )
 
     @app.middleware("http")
     async def correlation_and_logging_middleware(
@@ -143,6 +154,52 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             status_code=exc.status_code,
             detail=str(exc.detail),
             headers=dict(exc.headers) if exc.headers else None,
+        )
+
+    async def authentication_error_handler(request: Request, exc: Exception) -> JSONResponse:
+        detail = exc.detail if isinstance(exc, AuthenticationError) else "Authentication required."
+        return _problem_response(
+            request,
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            problem_type="urn:secscan:error:unauthorized",
+            title="Unauthorized",
+            detail=detail,
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    async def rate_limit_handler(request: Request, exc: Exception) -> JSONResponse:
+        if not isinstance(exc, RateLimitExceededError):
+            raise exc
+        return _problem_response(
+            request,
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            problem_type="urn:secscan:error:rate-limit-exceeded",
+            title="Too Many Requests",
+            detail=exc.detail,
+            headers={
+                "Retry-After": str(exc.result.reset_after_seconds),
+                "X-RateLimit-Limit": str(exc.result.limit),
+                "X-RateLimit-Remaining": str(exc.result.remaining),
+                "X-RateLimit-Reset": str(exc.result.reset_after_seconds),
+            },
+        )
+
+    async def service_unavailable_handler(request: Request, exc: Exception) -> JSONResponse:
+        return _problem_response(
+            request,
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            problem_type="urn:secscan:error:service-unavailable",
+            title="Service Unavailable",
+            detail=str(exc),
+        )
+
+    async def passive_timeout_handler(request: Request, exc: Exception) -> JSONResponse:
+        return _problem_response(
+            request,
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            problem_type="urn:secscan:error:passive-check-timeout",
+            title="Gateway Timeout",
+            detail=str(exc),
         )
 
     async def invalid_hostname_handler(request: Request, exc: Exception) -> JSONResponse:
@@ -209,6 +266,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
 
     app.add_exception_handler(StarletteHTTPException, http_exception_handler)
+    app.add_exception_handler(AuthenticationError, authentication_error_handler)
+    app.add_exception_handler(RateLimitExceededError, rate_limit_handler)
+    app.add_exception_handler(ServiceUnavailableError, service_unavailable_handler)
+    app.add_exception_handler(PassiveCheckTimeoutError, passive_timeout_handler)
     app.add_exception_handler(InvalidHostnameError, invalid_hostname_handler)
     app.add_exception_handler(SSRFBlockedError, ssrf_blocked_handler)
     app.add_exception_handler(QuotaExceededError, quota_exceeded_handler)

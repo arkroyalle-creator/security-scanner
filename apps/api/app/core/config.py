@@ -4,8 +4,10 @@ from functools import lru_cache
 from typing import Literal
 
 from fastapi import Request
-from pydantic import Field, PostgresDsn, RedisDsn, field_validator
+from pydantic import Field, PostgresDsn, RedisDsn, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_DEFAULT_DEV_IP_HASH_SALT = "dev-only-change-me-ip-hash-salt-32chars"
 
 
 class Settings(BaseSettings):
@@ -26,6 +28,26 @@ class Settings(BaseSettings):
     redis_ping_timeout_seconds: float = Field(default=2.0, gt=0.0, le=30.0)
     db_ping_timeout_seconds: float = Field(default=2.0, gt=0.0, le=30.0)
 
+    # Supabase JWKS JWT Authentication
+    supabase_jwks_url: str | None = None
+    supabase_jwt_audience: str = Field(default="authenticated", min_length=1)
+    supabase_jwt_issuer: str | None = None
+    jwks_cache_ttl_seconds: int = Field(default=3600, ge=60, le=86400)
+    jwt_dev_bypass: bool = False
+
+    # Passive 5-Second Public Checker (PLG Engine)
+    public_scan_rate_limit_per_hour: int = Field(default=10, ge=1, le=10000)
+    public_scan_cache_ttl_seconds: int = Field(default=600, ge=1, le=86400)
+    public_scan_timeout_seconds: float = Field(default=5.0, gt=0.0, le=30.0)
+    ip_hash_salt: str = Field(default=_DEFAULT_DEV_IP_HASH_SALT, min_length=16)
+
+    @field_validator("supabase_jwks_url", "supabase_jwt_issuer", mode="before")
+    @classmethod
+    def _empty_str_to_none(cls, value: object) -> object:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
     @field_validator("database_url")
     @classmethod
     def validate_asyncpg_driver(cls, value: PostgresDsn) -> PostgresDsn:
@@ -35,6 +57,33 @@ class Settings(BaseSettings):
                 "DATABASE_URL must use the 'postgresql+asyncpg' async driver scheme",
             )
         return value
+
+    @model_validator(mode="after")
+    def validate_security_invariants(self) -> "Settings":
+        """Fail fast on insecure auth/crypto settings outside development."""
+        if self.jwt_dev_bypass and self.env != "development":
+            raise ValueError("JWT_DEV_BYPASS=True is strictly forbidden outside ENV=development")
+
+        if self.supabase_jwks_url is not None and not self.supabase_jwks_url.startswith(
+            ("https://", "http://")
+        ):
+            raise ValueError("SUPABASE_JWKS_URL must be an http(s) URL")
+
+        if self.env != "development":
+            if not self.supabase_jwks_url:
+                raise ValueError("SUPABASE_JWKS_URL is required when ENV != 'development'")
+            if not self.supabase_jwt_issuer:
+                raise ValueError("SUPABASE_JWT_ISSUER is required when ENV != 'development'")
+            if (
+                self.ip_hash_salt == _DEFAULT_DEV_IP_HASH_SALT
+                or self.ip_hash_salt.startswith("dev-only")
+            ):
+                raise ValueError(
+                    "IP_HASH_SALT must be set to a unique production secret when "
+                    "ENV != 'development'",
+                )
+
+        return self
 
 
 @lru_cache(maxsize=1)
