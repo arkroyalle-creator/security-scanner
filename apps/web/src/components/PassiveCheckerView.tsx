@@ -25,6 +25,7 @@ import { ScoreGauge } from "@/components/ScoreGauge";
 import { StatusBadge } from "@/components/StatusBadge";
 import { ApiError, runPublicInstantCheck } from "@/lib/api-client";
 import type { PassiveCheckItem, PublicInstantCheckResponse } from "@/lib/types";
+import { extractHostnameInput } from "@/lib/url-input";
 
 function CheckIcon({ status }: { status: PassiveCheckItem["status"] }) {
   if (status === "pass") {
@@ -44,12 +45,15 @@ export function PassiveCheckerView() {
   const [result, setResult] = useState<PublicInstantCheckResponse | null>(null);
 
   async function executeCheck(target: string) {
-    const trimmed = target.trim();
-    if (!trimmed) return;
+    const cleaned = extractHostnameInput(target);
+    if (!cleaned) return;
+    if (cleaned !== target) {
+      setHostname(cleaned);
+    }
     setLoading(true);
     setError(null);
     try {
-      const data = await runPublicInstantCheck(trimmed);
+      const data = await runPublicInstantCheck(cleaned);
       setResult(data);
     } catch (err) {
       setResult(null);

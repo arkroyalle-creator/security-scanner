@@ -270,3 +270,29 @@ def test_settings_fail_fast_when_cors_wildcard_in_production(
 
     with pytest.raises(ValidationError, match="Wildcard"):
         IsolatedSettings()
+
+
+async def test_unhandled_500_rfc7807_response_includes_cors_and_request_id_headers() -> None:
+    app = _build_test_app(HealthyRedisStub())
+
+    @app.get("/_test-unhandled-boom")
+    async def _boom() -> dict[str, str]:
+        raise RuntimeError("synthetic failure")
+
+    transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        resp = await client.get(
+            "/_test-unhandled-boom",
+            headers={
+                "Origin": "http://localhost:3000",
+                "X-Request-ID": "req-500-cors-test",
+            },
+        )
+
+    assert resp.status_code == 500
+    assert resp.headers["content-type"].startswith("application/problem+json")
+    assert resp.headers.get("access-control-allow-origin") == "http://localhost:3000"
+    assert resp.headers.get("access-control-allow-credentials") == "true"
+    assert resp.headers.get("x-request-id") == "req-500-cors-test"
+    assert resp.json()["status"] == 500
+    assert resp.json()["request_id"] == "req-500-cors-test"

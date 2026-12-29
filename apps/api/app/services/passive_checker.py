@@ -244,6 +244,9 @@ class StdlibTLSInspector:
 class HttpxHTTPProbe:
     """Single-hop passive HTTPX probe pinned to an SSRF-validated IP (headers only)."""
 
+    def __init__(self, *, transport: httpx.AsyncBaseTransport | None = None) -> None:
+        self._transport = transport
+
     async def probe(
         self,
         *,
@@ -261,13 +264,16 @@ class HttpxHTTPProbe:
         pinned_url = f"{scheme}://{ip_host}{port_suffix}{path}{query_suffix}"
         host_header = f"{hostname}{port_suffix}"
 
-        extensions = {"sni_hostname": hostname.encode("ascii")} if scheme == "https" else {}
+        # httpcore/anyio TLSStream.wrap expects sni_hostname as an ASCII str (never bytes).
+        sni_host = hostname.encode("idna").decode("ascii")
+        extensions: dict[str, object] = {"sni_hostname": sni_host} if scheme == "https" else {}
         timeout = httpx.Timeout(timeout_seconds, connect=min(timeout_seconds, 2.5))
 
         async with httpx.AsyncClient(
             follow_redirects=False,
             timeout=timeout,
             verify=True,
+            transport=self._transport,
         ) as client:
             async with client.stream(
                 "GET",

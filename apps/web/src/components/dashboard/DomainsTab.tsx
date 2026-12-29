@@ -27,6 +27,7 @@ import type {
   ScanCadence,
   WorkspaceCredentials,
 } from "@/lib/types";
+import { extractHostnameInput } from "@/lib/url-input";
 
 interface DomainsTabProps {
   credentials: WorkspaceCredentials;
@@ -53,16 +54,16 @@ export function DomainsTab({
 
   async function handleRegister(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (!hostname.trim()) return;
+    const cleaned = extractHostnameInput(hostname);
+    if (!cleaned) return;
+    if (cleaned !== hostname) {
+      setHostname(cleaned);
+    }
     setSubmitting(true);
     setError(null);
     setNotice(null);
     try {
-      const created = await registerDomain(
-        credentials,
-        hostname.trim(),
-        cadence,
-      );
+      const created = await registerDomain(credentials, cleaned, cadence);
       setHostname("");
       setNotice(
         `Registered ${created.hostname}. Add TXT record "${created.verification_instructions.value}" on ${created.verification_instructions.host} and click Verify DNS.`,

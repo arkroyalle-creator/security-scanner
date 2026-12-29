@@ -29,7 +29,7 @@ from app.main import create_app
 from app.models import PublicInstantScan
 from app.schemas.public_scan import TLSInspectionResult
 from app.services.domain_service import get_host_resolver
-from app.services.passive_checker import HTTPProbeResponse
+from app.services.passive_checker import HTTPProbeResponse, HttpxHTTPProbe
 from app.services.public_scan_service import get_http_probe, get_tls_inspector
 
 _TEST_SALT = "test-suite-public-scan-salt-0123456789"
@@ -944,3 +944,37 @@ async def test_plain_http_only_site_fails_https_enforced_and_tls_health(
             hostnames=[hostname],
             ips=[client_ip],
         )
+
+
+async def test_httpx_http_probe_passes_sni_hostname_as_str_never_bytes() -> None:
+    captured_requests: list[httpx.Request] = []
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        captured_requests.append(request)
+        return httpx.Response(200, headers={"Strict-Transport-Security": "max-age=31536000"})
+
+    probe = HttpxHTTPProbe(transport=httpx.MockTransport(_handler))
+
+    https_resp = await probe.probe(
+        url="https://example.com/",
+        hostname="example.com",
+        ip_address="93.184.216.34",
+        timeout_seconds=3.0,
+    )
+    http_resp = await probe.probe(
+        url="http://example.com/",
+        hostname="example.com",
+        ip_address="93.184.216.34",
+        timeout_seconds=3.0,
+    )
+
+    assert https_resp.status_code == 200
+    assert http_resp.status_code == 200
+    assert len(captured_requests) == 2
+
+    https_sni = captured_requests[0].extensions.get("sni_hostname")
+    assert isinstance(https_sni, str)
+    assert not isinstance(https_sni, bytes)
+    assert https_sni == "example.com"
+    assert captured_requests[0].headers["host"] == "example.com"
+    assert "sni_hostname" not in captured_requests[1].extensions

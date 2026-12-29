@@ -64,6 +64,9 @@ class HTTPFetchProtocol(Protocol):
 class HttpxFetcher:
     """Default pinned-IP httpx fetcher with 16 KB body cap and follow_redirects=False."""
 
+    def __init__(self, *, transport: httpx.AsyncBaseTransport | None = None) -> None:
+        self._transport = transport
+
     async def fetch(
         self,
         *,
@@ -80,13 +83,16 @@ class HttpxFetcher:
         query_suffix = f"?{parsed.query}" if parsed.query else ""
         pinned_url = f"{scheme}://{ip_host}{port_suffix}{path}{query_suffix}"
         host_header = f"{hostname}{port_suffix}"
-        extensions = {"sni_hostname": hostname.encode("ascii")} if scheme == "https" else {}
+        # httpcore/anyio TLSStream.wrap expects sni_hostname as an ASCII str (never bytes).
+        sni_host = hostname.encode("idna").decode("ascii")
+        extensions: dict[str, object] = {"sni_hostname": sni_host} if scheme == "https" else {}
 
         timeout = httpx.Timeout(min(timeout_seconds, 10.0), connect=min(timeout_seconds, 4.0))
         async with httpx.AsyncClient(
             follow_redirects=False,
             timeout=timeout,
             verify=True,
+            transport=self._transport,
         ) as client:
             async with client.stream(
                 "GET",

@@ -143,7 +143,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         start = time.perf_counter()
         status_code = status.HTTP_500_INTERNAL_SERVER_ERROR
         try:
-            response = await call_next(request)
+            try:
+                response = await call_next(request)
+            except Exception as exc:
+                # Convert unhandled errors inside CORSMiddleware so browsers still receive
+                # RFC 7807 500 envelopes with valid Access-Control-Allow-Origin headers.
+                logger.exception("unhandled_exception", error_type=type(exc).__name__)
+                response = _problem_response(
+                    request,
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    title="Internal Server Error",
+                    detail="An internal server error occurred.",
+                )
             status_code = response.status_code
             response.headers[_REQUEST_ID_HEADER] = correlation_id
             return response

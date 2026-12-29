@@ -3,11 +3,13 @@
 import uuid
 
 import dns.exception
+import httpx
 
 from scanner_worker.contracts import PluginContext
 from scanner_worker.plugins.dns_hygiene_plugin import DnsHygienePlugin
 from scanner_worker.plugins.passive_http_plugin import (
     FetchedHTTPResponse,
+    HttpxFetcher,
     PassiveHttpHygienePlugin,
 )
 
@@ -222,3 +224,36 @@ async def test_dns_hygiene_plugin_reports_transient_dns_timeout_as_plugin_error(
     result = await DnsHygienePlugin(lookup=_StubDNSLookup(error=timeout_exc)).run(ctx)
     assert result.error is not None
     assert result.findings == ()
+
+
+async def test_httpx_fetcher_passes_sni_hostname_as_str_never_bytes() -> None:
+    captured_requests: list[httpx.Request] = []
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        captured_requests.append(request)
+        return httpx.Response(200, text="ok")
+
+    fetcher = HttpxFetcher(transport=httpx.MockTransport(_handler))
+
+    https_resp = await fetcher.fetch(
+        url="https://example.com/",
+        hostname="example.com",
+        ip_address="93.184.216.34",
+        timeout_seconds=5.0,
+    )
+    http_resp = await fetcher.fetch(
+        url="http://example.com/",
+        hostname="example.com",
+        ip_address="93.184.216.34",
+        timeout_seconds=5.0,
+    )
+
+    assert https_resp.status_code == 200
+    assert http_resp.status_code == 200
+    assert len(captured_requests) == 2
+
+    https_sni = captured_requests[0].extensions.get("sni_hostname")
+    assert isinstance(https_sni, str)
+    assert not isinstance(https_sni, bytes)
+    assert https_sni == "example.com"
+    assert "sni_hostname" not in captured_requests[1].extensions
