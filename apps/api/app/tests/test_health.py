@@ -1,0 +1,177 @@
+"""Unit and edge-case tests for /healthz, /readyz, logging correlation, and config validation."""
+
+import asyncio
+import uuid
+
+import httpx
+import pytest
+from fastapi import FastAPI
+from pydantic import RedisDsn, ValidationError
+from pydantic_settings import SettingsConfigDict
+from redis.exceptions import ConnectionError as RedisConnectionError
+
+from app.core.config import Settings
+from app.core.redis import AsyncRedisClient, get_redis
+from app.main import create_app
+
+
+class HealthyRedisStub:
+    """In-memory async Redis stub that responds to PING successfully."""
+
+    async def ping(self) -> bool:
+        return True
+
+    async def aclose(self) -> None:
+        return None
+
+
+class UnreachableRedisStub:
+    """In-memory async Redis stub simulating a downed Redis instance."""
+
+    async def ping(self) -> bool:
+        raise RedisConnectionError("Error 111 connecting to redis:6379. Connection refused.")
+
+    async def aclose(self) -> None:
+        return None
+
+
+class SlowRedisStub:
+    """In-memory async Redis stub simulating a hung/tarpit Redis socket."""
+
+    def __init__(self, delay_seconds: float) -> None:
+        self._delay_seconds = delay_seconds
+
+    async def ping(self) -> bool:
+        await asyncio.sleep(self._delay_seconds)
+        return True
+
+    async def aclose(self) -> None:
+        return None
+
+
+class FalsePingRedisStub:
+    """In-memory async Redis stub returning a falsy PING result."""
+
+    async def ping(self) -> bool:
+        return False
+
+    async def aclose(self) -> None:
+        return None
+
+
+def _build_test_app(
+    redis_stub: AsyncRedisClient,
+    *,
+    ping_timeout_seconds: float = 1.0,
+) -> FastAPI:
+    settings = Settings(
+        env="test",
+        app_name="SecScan",
+        redis_url=RedisDsn("redis://localhost:6379/0"),
+        log_level="WARNING",
+        redis_ping_timeout_seconds=ping_timeout_seconds,
+    )
+    app = create_app(settings=settings)
+    app.dependency_overrides[get_redis] = lambda: redis_stub
+    return app
+
+
+async def test_healthz_returns_ok_and_echoes_valid_request_id() -> None:
+    app = _build_test_app(HealthyRedisStub())
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        response = await client.get("/healthz", headers={"X-Request-ID": "req-health-123"})
+
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok"}
+    assert response.headers["X-Request-ID"] == "req-health-123"
+
+
+async def test_healthz_replaces_unsafe_request_id_header() -> None:
+    app = _build_test_app(HealthyRedisStub())
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        response = await client.get(
+            "/healthz",
+            headers={"X-Request-ID": "bad id with spaces;inject"},
+        )
+
+    assert response.status_code == 200
+    returned_id = response.headers["X-Request-ID"]
+    assert returned_id != "bad id with spaces;inject"
+    uuid.UUID(returned_id)
+
+
+async def test_readyz_happy_path_when_redis_is_healthy() -> None:
+    app = _build_test_app(HealthyRedisStub())
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        response = await client.get("/readyz")
+
+    assert response.status_code == 200
+    assert response.json() == {"status": "ready", "redis": "ok"}
+
+
+async def test_readyz_returns_503_when_redis_is_unreachable() -> None:
+    app = _build_test_app(UnreachableRedisStub())
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        response = await client.get("/readyz")
+
+    assert response.status_code == 503
+    assert response.json() == {"status": "not_ready", "redis": "unreachable"}
+
+
+async def test_readyz_returns_503_when_redis_ping_times_out() -> None:
+    app = _build_test_app(SlowRedisStub(delay_seconds=0.5), ping_timeout_seconds=0.05)
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        response = await client.get("/readyz")
+
+    assert response.status_code == 503
+    assert response.json() == {"status": "not_ready", "redis": "unreachable"}
+
+
+async def test_readyz_returns_503_when_redis_ping_returns_false() -> None:
+    app = _build_test_app(FalsePingRedisStub())
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        response = await client.get("/readyz")
+
+    assert response.status_code == 503
+    assert response.json() == {"status": "not_ready", "redis": "unreachable"}
+
+
+async def test_not_found_returns_rfc7807_problem_detail() -> None:
+    app = _build_test_app(HealthyRedisStub())
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        response = await client.get("/does-not-exist", headers={"X-Request-ID": "req-404"})
+
+    assert response.status_code == 404
+    assert response.headers["content-type"].startswith("application/problem+json")
+    assert response.json() == {
+        "type": "about:blank",
+        "title": "Not Found",
+        "status": 404,
+        "detail": "Not Found",
+        "request_id": "req-404",
+    }
+
+
+def test_settings_fail_fast_when_redis_url_missing(monkeypatch: pytest.MonkeyPatch) -> None:
+    class IsolatedSettings(Settings):
+        model_config = SettingsConfigDict(env_file=None, case_sensitive=False, extra="ignore")
+
+    monkeypatch.delenv("REDIS_URL", raising=False)
+    with pytest.raises(ValidationError):
+        IsolatedSettings()
+
+
+def test_settings_fail_fast_when_redis_url_invalid(monkeypatch: pytest.MonkeyPatch) -> None:
+    class IsolatedSettings(Settings):
+        model_config = SettingsConfigDict(env_file=None, case_sensitive=False, extra="ignore")
+
+    monkeypatch.setenv("REDIS_URL", "http://not-a-redis-scheme:6379/0")
+    with pytest.raises(ValidationError):
+        IsolatedSettings()
