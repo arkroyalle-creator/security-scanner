@@ -4,6 +4,7 @@ from sqlalchemy import (
     Boolean,
     Column,
     DateTime,
+    Integer,
     MetaData,
     Numeric,
     SmallInteger,
@@ -23,6 +24,26 @@ from sqlalchemy.pool import NullPool
 from scanner_worker.config import WorkerSettingsConfig
 
 metadata = MetaData()
+
+organizations_table = Table(
+    "organizations",
+    metadata,
+    Column("id", PG_UUID(as_uuid=True), primary_key=True),
+    Column("report_language", Text, nullable=False),
+)
+
+ai_triage_cache_table = Table(
+    "ai_triage_cache",
+    metadata,
+    Column("cache_key", Text, primary_key=True),
+    Column("template_id", Text, nullable=False),
+    Column("normalized_hash", Text, nullable=False),
+    Column("model_name", Text, nullable=False),
+    Column("response_json", JSONB, nullable=False),
+    Column("hit_count", Integer, nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("expires_at", DateTime(timezone=True), nullable=False),
+)
 
 domains_table = Table(
     "domains",

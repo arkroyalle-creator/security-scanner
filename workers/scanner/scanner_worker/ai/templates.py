@@ -1,0 +1,339 @@
+"""Deterministic offline remediation fallback templates for every scanner check (INV-05)."""
+
+from dataclasses import dataclass
+
+from scanner_worker.ai.base import AITriageInput, AITriageResult
+
+_FALLBACK_MODEL_NAME = "deterministic-template-v1"
+
+
+@dataclass(frozen=True)
+class _FallbackTemplate:
+    executive_summary: str
+    business_risk: str
+    false_positive_prob: float
+    false_positive_reason: str
+    remediation_steps: tuple[str, ...]
+    code_fix_snippet: str | None
+
+
+_TEMPLATES: dict[tuple[str, str], _FallbackTemplate] = {
+    ("passive_http_hygiene", "missing_hsts"): _FallbackTemplate(
+        executive_summary=(
+            "The HTTPS service does not emit a Strict-Transport-Security (HSTS) header, "
+            "leaving first-request and downgraded HTTP connections unprotected."
+        ),
+        business_risk=(
+            "Attackers on untrusted networks can perform SSL-stripping or man-in-the-middle "
+            "downgrade attacks to intercept user credentials and session tokens."
+        ),
+        false_positive_prob=0.05,
+        false_positive_reason=(
+            "Direct observation of HTTPS response headers confirmed HSTS absence."
+        ),
+        remediation_steps=(
+            "Enable Strict-Transport-Security with max-age of at least 31536000 seconds.",
+            "Validate HTTPS availability across subdomains before adding includeSubDomains.",
+            "Verify the HSTS header is sent on every HTTPS response at your reverse proxy or CDN.",
+        ),
+        code_fix_snippet=(
+            "# Nginx / Caddy\n"
+            "add_header Strict-Transport-Security \"max-age=31536000; includeSubDomains\" always;"
+        ),
+    ),
+    ("passive_http_hygiene", "missing_csp"): _FallbackTemplate(
+        executive_summary=(
+            "The web application does not send a Content-Security-Policy (CSP) header to "
+            "restrict script execution and external resource loading."
+        ),
+        business_risk=(
+            "Without CSP defense-in-depth, any cross-site scripting (XSS) or third-party script "
+            "compromise can execute arbitrary JavaScript and exfiltrate customer data."
+        ),
+        false_positive_prob=0.05,
+        false_positive_reason="HTTP response headers directly confirmed missing CSP directive.",
+        remediation_steps=(
+            "Deploy a Content-Security-Policy-Report-Only policy first to audit script origins.",
+            "Enforce a strict Content-Security-Policy avoiding unsafe-inline and unsafe-eval.",
+            "Include frame-ancestors 'none' or 'self' and restrict object-src to 'none'.",
+        ),
+        code_fix_snippet=(
+            "# Nginx\n"
+            "add_header Content-Security-Policy "
+            "\"default-src 'self'; object-src 'none'; frame-ancestors 'none'\" always;"
+        ),
+    ),
+    ("passive_http_hygiene", "missing_x_content_type_options"): _FallbackTemplate(
+        executive_summary=(
+            "The HTTP response omits the X-Content-Type-Options: nosniff header, allowing "
+            "browsers to MIME-sniff served content types."
+        ),
+        business_risk=(
+            "User-uploaded or static files served with ambiguous MIME types can be interpreted "
+            "as executable scripts, enabling cross-site scripting attacks."
+        ),
+        false_positive_prob=0.05,
+        false_positive_reason="Header value 'nosniff' was absent from the observed response.",
+        remediation_steps=(
+            "Configure your web server or reverse proxy to emit X-Content-Type-Options: nosniff.",
+            "Ensure all static and API endpoints return explicit, accurate Content-Type headers.",
+        ),
+        code_fix_snippet="add_header X-Content-Type-Options \"nosniff\" always;",
+    ),
+    ("passive_http_hygiene", "missing_clickjacking_protection"): _FallbackTemplate(
+        executive_summary=(
+            "Neither X-Frame-Options nor a CSP frame-ancestors directive is set, allowing "
+            "external origins to embed pages inside hidden iframes."
+        ),
+        business_risk=(
+            "Attackers can overlay deceptive UI elements over embedded authenticated pages to "
+            "trick users into unintended clicks or account changes (clickjacking)."
+        ),
+        false_positive_prob=0.08,
+        false_positive_reason="Both X-Frame-Options and CSP frame-ancestors were absent.",
+        remediation_steps=(
+            "Add Content-Security-Policy: frame-ancestors 'none' (or explicit trusted origins).",
+            "Add X-Frame-Options: DENY (or SAMEORIGIN) for legacy browser coverage.",
+        ),
+        code_fix_snippet=(
+            "add_header X-Frame-Options \"DENY\" always;\n"
+            "add_header Content-Security-Policy \"frame-ancestors 'none'\" always;"
+        ),
+    ),
+    ("passive_http_hygiene", "permissive_cors_credentials"): _FallbackTemplate(
+        executive_summary=(
+            "The endpoint sends Access-Control-Allow-Origin: * alongside "
+            "Access-Control-Allow-Credentials: true, indicating an unsafe CORS policy."
+        ),
+        business_risk=(
+            "Misconfigured credentialed CORS policies can expose authenticated API responses "
+            "and sensitive customer data to malicious third-party websites."
+        ),
+        false_positive_prob=0.05,
+        false_positive_reason="Both wildcard ACAO and credentialed ACAC headers were observed.",
+        remediation_steps=(
+            "Replace wildcard '*' with an explicit allowlist of trusted application origins.",
+            "Set Access-Control-Allow-Credentials: true only when cookie auth is required.",
+            "Include Vary: Origin whenever Access-Control-Allow-Origin is dynamically echoed.",
+        ),
+        code_fix_snippet=(
+            "app.add_middleware(\n"
+            "    CORSMiddleware,\n"
+            "    allow_origins=[\"https://app.yourdomain.com\"],\n"
+            "    allow_credentials=True,\n"
+            ")"
+        ),
+    ),
+    ("passive_http_hygiene", "wildcard_cors_root"): _FallbackTemplate(
+        executive_summary=(
+            "The root endpoint returns Access-Control-Allow-Origin: *, allowing any external "
+            "web origin to read unauthenticated response bodies."
+        ),
+        business_risk=(
+            "While acceptable for strictly public assets, broad wildcard CORS can inadvertently "
+            "expose internal metadata or sensitive responses if applied globally."
+        ),
+        false_positive_prob=0.35,
+        false_positive_reason="Public static sites or CDNs may intentionally allow wildcard CORS.",
+        remediation_steps=(
+            "Verify whether public cross-origin read access is intentionally required on '/'.",
+            "Restrict Access-Control-Allow-Origin to explicit trusted origins on private routes.",
+        ),
+        code_fix_snippet="# Restrict CORS only to trusted origins where needed.",
+    ),
+    ("passive_http_hygiene", "insecure_cookie_flags"): _FallbackTemplate(
+        executive_summary=(
+            "One or more cookies issued via Set-Cookie are missing the Secure and/or HttpOnly "
+            "security attributes."
+        ),
+        business_risk=(
+            "Cookies without HttpOnly can be stolen via XSS, and cookies without Secure can be "
+            "exposed over unencrypted HTTP connections, enabling session hijacking."
+        ),
+        false_positive_prob=0.10,
+        false_positive_reason=(
+            "Non-sensitive UI preference cookies may intentionally omit HttpOnly."
+        ),
+        remediation_steps=(
+            "Add Secure, HttpOnly, and SameSite=Lax (or Strict) to all session/auth cookies.",
+            "Ensure authentication flows never rely on reading cookies via document.cookie.",
+            "Rotate active session identifiers after deploying hardened cookie attributes.",
+        ),
+        code_fix_snippet=(
+            "response.set_cookie(\n"
+            "    key=\"session_id\", value=token, httponly=True, secure=True, samesite=\"lax\"\n"
+            ")"
+        ),
+    ),
+    ("passive_http_hygiene", "server_version_disclosure"): _FallbackTemplate(
+        executive_summary=(
+            "HTTP response headers disclose exact web server or framework version details "
+            "through Server or X-Powered-By banners."
+        ),
+        business_risk=(
+            "Exposed software version numbers accelerate automated reconnaissance, allowing "
+            "attackers to quickly match known CVEs against your exact technology stack."
+        ),
+        false_positive_prob=0.05,
+        false_positive_reason="Version banners were directly observed in HTTP response headers.",
+        remediation_steps=(
+            "Disable server version tokens in your reverse proxy or web server configuration.",
+            "Remove X-Powered-By headers at the application framework or edge proxy layer.",
+        ),
+        code_fix_snippet=(
+            "# Nginx\n"
+            "server_tokens off;\n"
+            "proxy_hide_header X-Powered-By;"
+        ),
+    ),
+    ("passive_http_hygiene", "missing_security_txt"): _FallbackTemplate(
+        executive_summary=(
+            "No RFC 9116 vulnerability disclosure policy was found at /.well-known/security.txt."
+        ),
+        business_risk=(
+            "Security researchers discovering vulnerabilities lack an authoritative reporting "
+            "channel, increasing response delays and risk of uncoordinated public disclosure."
+        ),
+        false_positive_prob=0.05,
+        false_positive_reason="GET /.well-known/security.txt did not return HTTP 200.",
+        remediation_steps=(
+            "Publish /.well-known/security.txt with Contact, Expires, and Canonical fields.",
+            "Schedule calendar reminders to refresh the Expires timestamp before expiry.",
+        ),
+        code_fix_snippet=(
+            "Contact: mailto:security@yourdomain.com\n"
+            "Expires: 2027-12-31T23:59:59.000Z\n"
+            "Preferred-Languages: en"
+        ),
+    ),
+    ("dns_hygiene", "missing_spf"): _FallbackTemplate(
+        executive_summary=(
+            "The domain publishes MX mail records without a corresponding SPF TXT record "
+            "authorizing legitimate outbound mail servers."
+        ),
+        business_risk=(
+            "Without SPF validation, attackers can more easily spoof emails from your domain "
+            "for phishing campaigns targeting customers, partners, and employees."
+        ),
+        false_positive_prob=0.05,
+        false_positive_reason="MX records exist while no v=spf1 TXT record was returned.",
+        remediation_steps=(
+            "Inventory all legitimate outbound email senders (workspace mail, transactional ESPs).",
+            "Publish a single v=spf1 TXT record ending with '-all' or '~all'.",
+            "Keep DNS lookup count within the RFC 7208 limit of 10 lookups.",
+        ),
+        code_fix_snippet='@ IN TXT "v=spf1 include:_spf.yourmailprovider.com -all"',
+    ),
+    ("dns_hygiene", "permissive_spf_all"): _FallbackTemplate(
+        executive_summary=(
+            "The domain's SPF TXT record uses '+all', explicitly authorizing any IP address on "
+            "the internet to send email on behalf of your domain."
+        ),
+        business_risk=(
+            "Using '+all' completely neutralizes SPF spoofing protections, enabling high-trust "
+            "phishing and brand impersonation attacks against recipients."
+        ),
+        false_positive_prob=0.02,
+        false_positive_reason="Explicit '+all' mechanism was observed in the live SPF TXT record.",
+        remediation_steps=(
+            "Replace '+all' with '-all' (hard fail) or '~all' (soft fail during rollout).",
+            "Explicitly list all authorized outbound mail IP ranges or include directives.",
+        ),
+        code_fix_snippet='@ IN TXT "v=spf1 include:_spf.yourmailprovider.com -all"',
+    ),
+    ("dns_hygiene", "missing_dmarc"): _FallbackTemplate(
+        executive_summary=(
+            "No DMARC TXT policy record was found at _dmarc for this domain."
+        ),
+        business_risk=(
+            "Without DMARC alignment and enforcement, receiving mail servers lack instructions "
+            "to quarantine or reject spoofed emails impersonating your domain."
+        ),
+        false_positive_prob=0.05,
+        false_positive_reason="DNS lookup for _dmarc TXT returned no v=DMARC1 record.",
+        remediation_steps=(
+            "Publish a DMARC record starting with p=none and rua reporting to monitor traffic.",
+            "Verify DKIM and SPF alignment for every authorized sender.",
+            "Escalate the DMARC policy to p=quarantine and finally p=reject.",
+        ),
+        code_fix_snippet=(
+            '_dmarc IN TXT "v=DMARC1; p=quarantine; rua=mailto:dmarc@yourdomain.com; pct=100"'
+        ),
+    ),
+    ("dns_hygiene", "weak_dmarc_policy"): _FallbackTemplate(
+        executive_summary=(
+            "A DMARC record is published, but its enforcement policy is set to monitoring-only "
+            "(p=none), so spoofed messages are still delivered."
+        ),
+        business_risk=(
+            "Monitoring-only DMARC provides visibility without blocking domain impersonation "
+            "or phishing emails sent to customers and employees."
+        ),
+        false_positive_prob=0.10,
+        false_positive_reason="Organizations sometimes keep p=none temporarily during onboarding.",
+        remediation_steps=(
+            "Review DMARC aggregate (rua) reports to verify all legitimate senders pass alignment.",
+            "Upgrade policy from p=none to p=quarantine and subsequently p=reject.",
+        ),
+        code_fix_snippet=(
+            '_dmarc IN TXT "v=DMARC1; p=reject; rua=mailto:dmarc@yourdomain.com; pct=100"'
+        ),
+    ),
+    ("dns_hygiene", "missing_caa"): _FallbackTemplate(
+        executive_summary=(
+            "No DNS Certification Authority Authorization (CAA) record is configured to "
+            "restrict which Certificate Authorities may issue TLS certificates."
+        ),
+        business_risk=(
+            "Any publicly trusted Certificate Authority could be abused or misconfigured to "
+            "issue unauthorized certificates for your domain without CAA constraints."
+        ),
+        false_positive_prob=0.05,
+        false_positive_reason="Live DNS CAA query returned no authorization records.",
+        remediation_steps=(
+            "Identify the Certificate Authorities used by your CDN, hosting, and load balancers.",
+            "Publish DNS CAA 'issue' (and optional 'issuewild' / 'iodef') records at the apex.",
+        ),
+        code_fix_snippet='@ IN CAA 0 issue "letsencrypt.org"',
+    ),
+}
+
+
+def build_deterministic_fallback(inp: AITriageInput) -> AITriageResult:
+    """Return a deterministic, schema-valid remediation result with zero external LLM calls."""
+    template = _TEMPLATES.get((inp.plugin_id, inp.check_id))
+    if template is not None:
+        return AITriageResult(
+            executive_summary=template.executive_summary,
+            business_risk=template.business_risk,
+            false_positive_prob=template.false_positive_prob,
+            false_positive_reason=template.false_positive_reason,
+            remediation_steps=list(template.remediation_steps),
+            code_fix_snippet=template.code_fix_snippet,
+            triage_source="deterministic_fallback",
+            model_name=_FALLBACK_MODEL_NAME,
+        )
+
+    cwe_note = f" ({inp.cwe_id})" if inp.cwe_id else ""
+    return AITriageResult(
+        executive_summary=(
+            f"Scanner plugin '{inp.plugin_id}' detected '{inp.title}'{cwe_note} at "
+            f"{inp.location} with severity '{inp.severity}'."
+        )[:600],
+        business_risk=(
+            f"Unremediated {inp.severity}-severity exposures on {inp.asset_value} increase "
+            "external attack surface and potential unauthorized access risk."
+        )[:500],
+        false_positive_prob=0.15,
+        false_positive_reason=(
+            "Deterministic template applied; review captured scanner evidence to confirm context."
+        ),
+        remediation_steps=[
+            f"Inspect the affected endpoint ({inp.location}) and validate the observed behavior.",
+            f"Apply vendor hardening guidance addressing '{inp.title}'{cwe_note}.",
+            "Re-run a SecScan verification scan to confirm the issue transitions to fixed.",
+        ],
+        code_fix_snippet=None,
+        triage_source="deterministic_fallback",
+        model_name=_FALLBACK_MODEL_NAME,
+    )

@@ -34,6 +34,10 @@ class ScanStateConflictError(Exception):
     """Raised when an invalid scan state transition is requested (e.g. cancelling terminal scan)."""
 
 
+class FindingNotFoundError(Exception):
+    """Raised when a requested finding does not exist within the organization."""
+
+
 class PassiveCheckTimeoutError(Exception):
     """Raised when the passive public security check exceeds its wall-clock budget (504)."""
 

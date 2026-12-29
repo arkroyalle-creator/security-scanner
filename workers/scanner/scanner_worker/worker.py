@@ -1,4 +1,4 @@
-"""ARQ scanner worker entrypoint enforcing INV-01, SSRF guardrails, and plugin isolation."""
+"""ARQ scanner worker entrypoint enforcing INV-01, SSRF, plugin isolation, and AI triage."""
 
 import asyncio
 import time
@@ -9,9 +9,18 @@ from uuid import UUID
 
 import structlog
 from arq.connections import RedisSettings
-from sqlalchemy import select, update
+from redis.asyncio import Redis
+from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
+from scanner_worker.ai import (
+    AITriageInput,
+    AITriagePipeline,
+    TwoTierAICache,
+    build_ai_provider,
+    build_deterministic_fallback,
+)
+from scanner_worker.ai.base import FindingSeverity, ReportLanguage
 from scanner_worker.config import WorkerSettingsConfig, get_worker_settings
 from scanner_worker.contracts import (
     BaseScannerPlugin,
@@ -25,6 +34,7 @@ from scanner_worker.db import (
     create_worker_session_factory,
     domains_table,
     findings_table,
+    organizations_table,
     scan_jobs_table,
 )
 from scanner_worker.diff_engine import persist_scan_results
@@ -50,6 +60,26 @@ def build_default_plugins() -> tuple[BaseScannerPlugin, ...]:
         PassiveHttpHygienePlugin(),
         DnsHygienePlugin(),
     )
+
+
+def _normalize_report_language(raw: object) -> ReportLanguage:
+    if raw == "ar":
+        return "ar"
+    if raw == "ckb":
+        return "ckb"
+    return "en"
+
+
+def _normalize_severity(raw: object) -> FindingSeverity:
+    if raw == "critical":
+        return "critical"
+    if raw == "high":
+        return "high"
+    if raw == "medium":
+        return "medium"
+    if raw == "low":
+        return "low"
+    return "info"
 
 
 async def _fail_scan_job(
@@ -110,6 +140,114 @@ async def _execute_plugin_isolated(
         )
 
 
+async def _run_ai_triage_for_scan(
+    *,
+    session_factory: async_sessionmaker[AsyncSession],
+    ai_pipeline: AITriagePipeline,
+    organization_id: UUID,
+    domain_id: UUID,
+    scan_job_id: UUID,
+    hostname: str,
+    incoming_findings: Sequence[UnifiedFinding],
+    discovered_assets: Sequence[DiscoveredAsset],
+    max_concurrency: int,
+) -> int:
+    """Triage new/untriaged open findings with bounded concurrency (never fails job)."""
+    incoming_by_fp = {finding.fingerprint(): finding for finding in incoming_findings}
+    tech_by_asset = {asset.value.lower(): asset.tech_stack for asset in discovered_assets}
+
+    async with session_factory() as session:
+        raw_lang = await session.scalar(
+            select(organizations_table.c.report_language).where(
+                organizations_table.c.id == organization_id,
+            )
+        )
+        report_language = _normalize_report_language(raw_lang)
+
+        pending_rows = (
+            await session.execute(
+                select(
+                    findings_table.c.id,
+                    findings_table.c.fingerprint,
+                    findings_table.c.plugin_id,
+                    findings_table.c.title,
+                    findings_table.c.severity,
+                    findings_table.c.cwe_id,
+                    findings_table.c.owasp_category,
+                    findings_table.c.evidence,
+                ).where(
+                    findings_table.c.organization_id == organization_id,
+                    findings_table.c.domain_id == domain_id,
+                    findings_table.c.status == "open",
+                    findings_table.c.last_scan_id == scan_job_id,
+                    or_(
+                        findings_table.c.ai_triage.is_(None),
+                        findings_table.c.first_scan_id == scan_job_id,
+                    ),
+                )
+            )
+        ).all()
+
+    if not pending_rows:
+        return 0
+
+    semaphore = asyncio.Semaphore(max(1, max_concurrency))
+
+    async def _triage_one(row: Any) -> bool:
+        finding_id: UUID = row.id
+        fp = str(row.fingerprint)
+        matched = incoming_by_fp.get(fp)
+        asset_value = matched.asset_value if matched is not None else hostname
+        location = matched.location if matched is not None else hostname
+        check_id = matched.check_id if matched is not None else str(row.plugin_id)
+        tech_stack = tech_by_asset.get(asset_value.lower(), ())
+        evidence = row.evidence if isinstance(row.evidence, dict) else {}
+
+        triage_input = AITriageInput(
+            plugin_id=str(row.plugin_id),
+            check_id=check_id,
+            title=str(row.title),
+            severity=_normalize_severity(row.severity),
+            asset_value=asset_value,
+            location=location,
+            cve_ids=(),
+            cwe_id=str(row.cwe_id) if row.cwe_id is not None else None,
+            owasp_category=str(row.owasp_category) if row.owasp_category is not None else None,
+            tech_stack=tech_stack,
+            evidence=evidence,
+            report_language=report_language,
+        )
+
+        async with semaphore:
+            async with session_factory() as triage_session:
+                try:
+                    triage_result = await ai_pipeline.triage_finding(triage_session, triage_input)
+                except Exception as exc:
+                    logger.warning(
+                        "ai_triage_unexpected_error",
+                        finding_id=str(finding_id),
+                        error_type=type(exc).__name__,
+                    )
+                    triage_result = build_deterministic_fallback(triage_input)
+
+                await triage_session.execute(
+                    update(findings_table)
+                    .where(
+                        findings_table.c.organization_id == organization_id,
+                        findings_table.c.id == finding_id,
+                    )
+                    .values(
+                        ai_triage=triage_result.model_dump(mode="json"),
+                        remediation_summary=triage_result.remediation_steps[0],
+                    )
+                )
+                await triage_session.commit()
+                return True
+
+    completed = await asyncio.gather(*(_triage_one(row) for row in pending_rows))
+    return sum(1 for ok in completed if ok)
+
+
 async def run_scan_job(
     ctx: dict[str, Any],
     *,
@@ -117,7 +255,7 @@ async def run_scan_job(
     organization_id: str,
     domain_id: str,
 ) -> dict[str, Any]:
-    """Execute a queued security scan job with INV-01, SSRF, plugin isolation, and diffing."""
+    """Execute a queued security scan job with INV-01, SSRF, plugins, diffing, and AI triage."""
     job_uuid = UUID(scan_job_id)
     org_uuid = UUID(organization_id)
     domain_uuid = UUID(domain_id)
@@ -126,6 +264,13 @@ async def run_scan_job(
     session_factory: async_sessionmaker[AsyncSession] = ctx["session_factory"]
     plugins: Sequence[BaseScannerPlugin] = ctx.get("plugins") or build_default_plugins()
     host_resolver: HostResolverProtocol | None = ctx.get("host_resolver")
+    ai_pipeline: AITriagePipeline = ctx.get("ai_pipeline") or AITriagePipeline(
+        cache=TwoTierAICache(
+            redis_client=ctx.get("redis_client"),
+            ttl_seconds=settings.ai_cache_ttl_seconds,
+        ),
+        provider=build_ai_provider(settings),
+    )
 
     structlog.contextvars.clear_contextvars()
     structlog.contextvars.bind_contextvars(
@@ -263,7 +408,7 @@ async def run_scan_job(
             if res.error is not None:
                 plugin_errors.append(f"{res.plugin_id}: {res.error}")
 
-        # 6. Persist diffs and score currently open findings for the domain
+        # 6. Persist diffs and commit discovered assets + findings
         async with session_factory() as session:
             diff_stats = await persist_scan_results(
                 session,
@@ -274,7 +419,27 @@ async def run_scan_job(
                 findings=all_findings,
                 is_complete_scan=is_complete_scan,
             )
+            await session.commit()
 
+        # 7. Run bounded AI triage on newly detected / untriaged open findings (never fails job)
+        triaged_count = 0
+        try:
+            triaged_count = await _run_ai_triage_for_scan(
+                session_factory=session_factory,
+                ai_pipeline=ai_pipeline,
+                organization_id=org_uuid,
+                domain_id=domain_uuid,
+                scan_job_id=job_uuid,
+                hostname=hostname,
+                incoming_findings=all_findings,
+                discovered_assets=all_assets,
+                max_concurrency=settings.ai_max_concurrency,
+            )
+        except Exception as exc:
+            logger.warning("ai_triage_batch_error", error_type=type(exc).__name__)
+
+        # 8. Compute final security score and finalize scan_job
+        async with session_factory() as session:
             open_severities = [
                 str(row[0])
                 for row in (
@@ -333,6 +498,7 @@ async def run_scan_job(
             "scan_job_finished",
             status=final_status,
             score=score,
+            triaged_count=triaged_count,
             diff_stats=diff_stats,
         )
         return {
@@ -340,25 +506,47 @@ async def run_scan_job(
             "score": score,
             "summary": summary,
             "diff_stats": diff_stats,
+            "triaged_count": triaged_count,
         }
     finally:
         structlog.contextvars.clear_contextvars()
 
 
 async def startup(ctx: dict[str, Any]) -> None:
-    """Initialize worker logging, AsyncEngine, and plugin registry on ARQ startup."""
+    """Initialize worker logging, AsyncEngine, Redis, AI triage pipeline, and plugins."""
     settings = get_worker_settings()
     configure_logging(settings.log_level)
     engine = create_worker_engine(settings)
+    redis_client: Redis = Redis.from_url(
+        str(settings.redis_url),
+        encoding="utf-8",
+        decode_responses=True,
+    )
+    ai_cache = TwoTierAICache(
+        redis_client=redis_client,
+        ttl_seconds=settings.ai_cache_ttl_seconds,
+    )
+    ai_provider = build_ai_provider(settings)
+
     ctx["settings"] = settings
     ctx["db_engine"] = engine
     ctx["session_factory"] = create_worker_session_factory(engine)
+    ctx["redis_client"] = redis_client
+    ctx["ai_pipeline"] = AITriagePipeline(cache=ai_cache, provider=ai_provider)
     ctx["plugins"] = build_default_plugins()
-    logger.info("scanner_worker_started", env=settings.env, max_jobs=settings.worker_max_jobs)
+    logger.info(
+        "scanner_worker_started",
+        env=settings.env,
+        max_jobs=settings.worker_max_jobs,
+        ai_provider=settings.ai_provider,
+    )
 
 
 async def shutdown(ctx: dict[str, Any]) -> None:
-    """Dispose AsyncEngine cleanly on ARQ shutdown."""
+    """Dispose AsyncEngine and close Redis client cleanly on ARQ shutdown."""
+    redis_client: Redis | None = ctx.get("redis_client")
+    if redis_client is not None:
+        await redis_client.aclose()
     engine: AsyncEngine | None = ctx.get("db_engine")
     if engine is not None:
         await engine.dispose()

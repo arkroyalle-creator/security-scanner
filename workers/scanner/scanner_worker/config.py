@@ -1,4 +1,4 @@
-"""Fail-fast worker configuration enforcing asyncpg and dev-only mock target guardrails."""
+"""Fail-fast worker configuration enforcing asyncpg, mock target, and AI provider guardrails."""
 
 from functools import lru_cache
 from typing import Literal
@@ -26,6 +26,16 @@ class WorkerSettingsConfig(BaseSettings):
     worker_max_jobs: int = Field(default=4, ge=1, le=64)
     worker_job_timeout_seconds: int = Field(default=120, ge=10, le=600)
 
+    # AI Triage Engine configuration
+    ai_provider: Literal["ollama", "gemini", "fallback"] = "fallback"
+    ollama_base_url: str = "http://host.docker.internal:11434"
+    ollama_model: str = "qwen2.5:7b-instruct"
+    gemini_api_key: str | None = None
+    gemini_model: str = "gemini-2.5-flash"
+    ai_timeout_seconds: float = Field(default=25.0, gt=0.0, le=120.0)
+    ai_cache_ttl_seconds: int = Field(default=2_592_000, ge=60, le=31_536_000)
+    ai_max_concurrency: int = Field(default=3, ge=1, le=20)
+
     @property
     def mock_target_hosts(self) -> frozenset[str]:
         """Parsed lowercase set of dev-only mock target hostnames."""
@@ -34,6 +44,13 @@ class WorkerSettingsConfig(BaseSettings):
             for item in self.allow_mock_target_hosts.split(",")
             if item.strip()
         )
+
+    @field_validator("gemini_api_key", mode="before")
+    @classmethod
+    def _empty_str_to_none(cls, value: object) -> object:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
 
     @field_validator("database_url")
     @classmethod
@@ -46,12 +63,14 @@ class WorkerSettingsConfig(BaseSettings):
         return value
 
     @model_validator(mode="after")
-    def validate_mock_target_guardrail(self) -> "WorkerSettingsConfig":
-        """Strictly forbid ALLOW_MOCK_TARGET_HOSTS outside ENV=development."""
+    def validate_security_and_ai_invariants(self) -> "WorkerSettingsConfig":
+        """Enforce dev-only mock target opt-in and fail-fast Gemini API key requirement."""
         if self.mock_target_hosts and self.env != "development":
             raise ValueError(
                 "ALLOW_MOCK_TARGET_HOSTS is strictly forbidden outside ENV=development",
             )
+        if self.ai_provider == "gemini" and not self.gemini_api_key:
+            raise ValueError("GEMINI_API_KEY is required when AI_PROVIDER='gemini'")
         return self
 
 

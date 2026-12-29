@@ -1,0 +1,123 @@
+"""Thin HTTP v1 controllers for Findings browsing, detail, and triage (zero SQLAlchemy)."""
+
+from datetime import datetime
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Query, Request, status
+
+from app.core.auth import AuthContext, require_org_role
+from app.schemas.finding import (
+    DomainFindingsListResponse,
+    FindingDetailResponse,
+    FindingEventResponse,
+    FindingTriageRequest,
+    FindingTriageResponse,
+)
+from app.schemas.scan import FindingResponse, FindingSeverity, FindingStatus
+from app.services.finding_service import FindingService, get_finding_service
+
+router = APIRouter(prefix="/orgs/{org_id}", tags=["findings"])
+
+_VIEWER_ROLES = ("owner", "admin", "member", "viewer")
+_ADMIN_ROLES = ("owner", "admin")
+
+
+def _extract_client_ip(request: Request) -> str | None:
+    if request.client is None:
+        return None
+    return request.client.host
+
+
+@router.get(
+    "/domains/{domain_id}/findings",
+    response_model=DomainFindingsListResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def list_domain_findings(
+    domain_id: UUID,
+    auth: Annotated[AuthContext, Depends(require_org_role(_VIEWER_ROLES))],
+    service: Annotated[FindingService, Depends(get_finding_service)],
+    severity: Annotated[FindingSeverity | None, Query()] = None,
+    finding_status: Annotated[FindingStatus | None, Query(alias="status")] = None,
+    cursor: Annotated[datetime | None, Query()] = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 25,
+) -> DomainFindingsListResponse:
+    """List findings for a tenant-scoped domain with cursor pagination and filters."""
+    items, next_cursor = await service.list_domain_findings(
+        auth,
+        domain_id,
+        severity=severity,
+        status=finding_status,
+        cursor=cursor,
+        limit=limit,
+    )
+    return DomainFindingsListResponse(
+        domain_id=domain_id,
+        items=[FindingResponse.model_validate(item) for item in items],
+        next_cursor=next_cursor,
+        limit=limit,
+    )
+
+
+@router.get(
+    "/findings/{finding_id}",
+    response_model=FindingDetailResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def get_finding_detail(
+    finding_id: UUID,
+    auth: Annotated[AuthContext, Depends(require_org_role(_VIEWER_ROLES))],
+    service: Annotated[FindingService, Depends(get_finding_service)],
+) -> FindingDetailResponse:
+    """Retrieve full finding detail including ai_triage JSONB and event timeline."""
+    finding, events = await service.get_finding_detail(auth, finding_id)
+    return FindingDetailResponse(
+        id=finding.id,
+        organization_id=finding.organization_id,
+        domain_id=finding.domain_id,
+        asset_id=finding.asset_id,
+        first_scan_id=finding.first_scan_id,
+        last_scan_id=finding.last_scan_id,
+        fingerprint=finding.fingerprint,
+        plugin_id=finding.plugin_id,
+        title=finding.title,
+        severity=finding.severity,
+        status=finding.status,
+        cvss_score=finding.cvss_score,
+        cwe_id=finding.cwe_id,
+        owasp_category=finding.owasp_category,
+        evidence=finding.evidence,
+        remediation_summary=finding.remediation_summary,
+        ai_triage=finding.ai_triage,
+        first_seen_at=finding.first_seen_at,
+        last_seen_at=finding.last_seen_at,
+        resolved_at=finding.resolved_at,
+        events=[FindingEventResponse.model_validate(ev) for ev in events],
+    )
+
+
+@router.patch(
+    "/findings/{finding_id}",
+    response_model=FindingTriageResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def triage_finding(
+    finding_id: UUID,
+    payload: FindingTriageRequest,
+    request: Request,
+    auth: Annotated[AuthContext, Depends(require_org_role(_ADMIN_ROLES))],
+    service: Annotated[FindingService, Depends(get_finding_service)],
+) -> FindingTriageResponse:
+    """Update human triage status on a finding, appending finding_events and audit_logs."""
+    finding, event = await service.triage_finding(
+        auth,
+        finding_id,
+        new_status=payload.status,
+        note=payload.note,
+        ip_address=_extract_client_ip(request),
+    )
+    return FindingTriageResponse(
+        finding=FindingResponse.model_validate(finding),
+        event=FindingEventResponse.model_validate(event),
+    )

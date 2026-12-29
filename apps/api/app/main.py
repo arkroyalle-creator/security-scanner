@@ -29,6 +29,7 @@ from app.services.exceptions import (
     DomainNotFoundError,
     DomainNotVerifiedError,
     DomainVerificationFailedError,
+    FindingNotFoundError,
     PassiveCheckTimeoutError,
     QuotaExceededError,
     ScanNotFoundError,
@@ -281,6 +282,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             detail=str(exc),
         )
 
+    async def finding_not_found_handler(request: Request, exc: Exception) -> JSONResponse:
+        return _problem_response(
+            request,
+            status_code=status.HTTP_404_NOT_FOUND,
+            problem_type="urn:secscan:error:finding-not-found",
+            title="Finding Not Found",
+            detail=str(exc),
+        )
+
     async def verification_failed_handler(request: Request, exc: Exception) -> JSONResponse:
         return _problem_response(
             request,
@@ -312,6 +322,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_exception_handler(DomainNotVerifiedError, domain_not_verified_handler)
     app.add_exception_handler(ScanNotFoundError, scan_not_found_handler)
     app.add_exception_handler(ScanStateConflictError, scan_state_conflict_handler)
+    app.add_exception_handler(FindingNotFoundError, finding_not_found_handler)
     app.add_exception_handler(DomainVerificationFailedError, verification_failed_handler)
     app.add_exception_handler(Exception, unhandled_exception_handler)
 
