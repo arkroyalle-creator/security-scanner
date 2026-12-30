@@ -1,0 +1,72 @@
+name: "SecScan AI Security Gate"
+description: >-
+  Trigger an authorized SecScan AI external attack-surface scan, download OASIS
+  SARIF 2.1.0 results for GitHub Code Scanning, and enforce severity gates.
+author: "SecScan AI"
+branding:
+  icon: "shield"
+  color: "green"
+
+inputs:
+  api-url:
+    description: "Base URL of the SecScan AI API (e.g., https://api.secscan.ai)."
+    required: true
+  org-id:
+    description: "SecScan AI Organization UUID."
+    required: true
+  domain-id:
+    description: "Verified SecScan AI Domain UUID."
+    required: true
+  api-key:
+    description: "Scoped SecScan API key (scans:trigger + findings:read)."
+    required: true
+  fail-on-severity:
+    description: "Severity threshold that fails the CI gate (critical|high|medium|low|none)."
+    required: false
+    default: "high"
+  poll-interval-seconds:
+    description: "Seconds between scan status poll requests."
+    required: false
+    default: "5"
+  timeout-seconds:
+    description: "Maximum wall-clock seconds to wait for scan completion."
+    required: false
+    default: "300"
+  sarif-output-path:
+    description: "Destination file path for the downloaded SARIF 2.1.0 report."
+    required: false
+    default: "secscan-results.sarif"
+
+outputs:
+  scan-id:
+    description: "Triggered SecScan AI scan job UUID."
+    value: ${{ steps.secscan.outputs.scan-id }}
+  security-score:
+    description: "Final 0-100 security score reported by the completed scan."
+    value: ${{ steps.secscan.outputs.security-score }}
+  findings-count:
+    description: "Number of open findings evaluated from the SARIF report."
+    value: ${{ steps.secscan.outputs.findings-count }}
+  sarif-path:
+    description: "Filesystem path where the SARIF 2.1.0 report was written."
+    value: ${{ steps.secscan.outputs.sarif-path }}
+  gate-status:
+    description: "Security gate verdict (passed or failed)."
+    value: ${{ steps.secscan.outputs.gate-status }}
+
+runs:
+  using: "composite"
+  steps:
+    - id: secscan
+      name: "Run SecScan AI Security Gate"
+      shell: bash
+      env:
+        INPUT_API_URL: ${{ inputs.api-url }}
+        INPUT_ORG_ID: ${{ inputs.org-id }}
+        INPUT_DOMAIN_ID: ${{ inputs.domain-id }}
+        INPUT_API_KEY: ${{ inputs.api-key }}
+        INPUT_FAIL_ON_SEVERITY: ${{ inputs.fail-on-severity }}
+        INPUT_POLL_INTERVAL_SECONDS: ${{ inputs.poll-interval-seconds }}
+        INPUT_TIMEOUT_SECONDS: ${{ inputs.timeout-seconds }}
+        INPUT_SARIF_OUTPUT_PATH: ${{ inputs.sarif-output-path }}
+      run: python3 "${{ github.action_path }}/runner.py"

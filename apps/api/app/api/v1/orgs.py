@@ -9,8 +9,10 @@ from app.schemas.org import (
     OrgPurgeResponse,
     OrgSettingsResponse,
     OrgSettingsUpdateRequest,
+    OrgUsageResponse,
     ReportLanguage,
 )
+from app.services.billing import OrgUsageService, get_org_usage_service
 from app.services.org_purge_service import OrgPurgeService, get_org_purge_service
 from app.services.org_settings_service import OrgSettingsService, get_org_settings_service
 
@@ -81,6 +83,19 @@ async def update_organization_settings(
         max_domains=org.max_domains,
         max_scans_per_month=org.max_scans_per_month,
     )
+
+
+@router.get(
+    "/usage",
+    response_model=OrgUsageResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def get_organization_usage(
+    auth: Annotated[AuthContext, Depends(require_org_role(_VIEWER_AND_ABOVE))],
+    service: Annotated[OrgUsageService, Depends(get_org_usage_service)],
+) -> OrgUsageResponse:
+    """Return live tenant resource usage and plan entitlements (viewer+ role)."""
+    return await service.get_usage(auth)
 
 
 @router.delete(

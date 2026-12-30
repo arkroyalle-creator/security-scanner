@@ -4,10 +4,11 @@ from datetime import datetime
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Request, status
+from fastapi import APIRouter, Body, Depends, Query, Request, status
 
-from app.core.auth import AuthContext, require_org_role
+from app.core.auth import AuthContext, require_org_role, require_org_role_or_api_key
 from app.schemas.scan import (
+    DomainScanTriggerRequest,
     FindingResponse,
     FindingSeverity,
     FindingStatus,
@@ -15,13 +16,14 @@ from app.schemas.scan import (
     ScanJobResponse,
     ScanListResponse,
     ScanTriggerRequest,
+    TriggerType,
 )
 from app.services.scan_service import ScanService, get_scan_service
 
-router = APIRouter(prefix="/orgs/{org_id}/scans", tags=["scans"])
+router = APIRouter(prefix="/orgs/{org_id}", tags=["scans"])
 
 _MEMBER_ROLES = ("owner", "admin", "member")
-_VIEWER_ROLES = ("owner", "admin", "member", "viewer")
+_SCAN_READ_SCOPES = ("scans:read", "findings:read")
 
 
 def _extract_client_ip(request: Request) -> str | None:
@@ -30,34 +32,81 @@ def _extract_client_ip(request: Request) -> str | None:
     return request.client.host
 
 
+def _resolve_trigger_type(
+    auth: AuthContext,
+    request: Request,
+    explicit: TriggerType | None,
+) -> str:
+    if auth.auth_method == "api_key":
+        header_trigger = (request.headers.get("X-SecScan-Trigger") or "").strip().lower()
+        if header_trigger == "github_action":
+            return "github_action"
+        if explicit in ("api", "github_action", "ci_webhook"):
+            return explicit
+        return "api"
+    return explicit if explicit is not None else "manual"
+
+
 @router.post(
-    "",
+    "/scans",
     response_model=ScanJobResponse,
     status_code=status.HTTP_202_ACCEPTED,
 )
 async def trigger_scan(
     payload: ScanTriggerRequest,
     request: Request,
-    auth: Annotated[AuthContext, Depends(require_org_role(_MEMBER_ROLES))],
+    auth: Annotated[
+        AuthContext,
+        Depends(require_org_role_or_api_key("member", "scans:trigger")),
+    ],
     service: Annotated[ScanService, Depends(get_scan_service)],
 ) -> ScanJobResponse:
     """Trigger an authenticated asynchronous security scan for a verified domain."""
     job = await service.trigger_scan(
         auth,
         domain_id=payload.domain_id,
-        trigger_type=payload.trigger_type,
+        trigger_type=_resolve_trigger_type(auth, request, payload.trigger_type),
+        ip_address=_extract_client_ip(request),
+    )
+    return ScanJobResponse.model_validate(job)
+
+
+@router.post(
+    "/domains/{domain_id}/scans",
+    response_model=ScanJobResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def trigger_domain_scan(
+    domain_id: UUID,
+    request: Request,
+    auth: Annotated[
+        AuthContext,
+        Depends(require_org_role_or_api_key("member", "scans:trigger")),
+    ],
+    service: Annotated[ScanService, Depends(get_scan_service)],
+    payload: Annotated[DomainScanTriggerRequest | None, Body()] = None,
+) -> ScanJobResponse:
+    """Trigger a scan for a specific verified domain (supports human JWT & X-API-Key)."""
+    explicit = payload.trigger_type if payload is not None else None
+    job = await service.trigger_scan(
+        auth,
+        domain_id=domain_id,
+        trigger_type=_resolve_trigger_type(auth, request, explicit),
         ip_address=_extract_client_ip(request),
     )
     return ScanJobResponse.model_validate(job)
 
 
 @router.get(
-    "",
+    "/scans",
     response_model=ScanListResponse,
     status_code=status.HTTP_200_OK,
 )
 async def list_scans(
-    auth: Annotated[AuthContext, Depends(require_org_role(_VIEWER_ROLES))],
+    auth: Annotated[
+        AuthContext,
+        Depends(require_org_role_or_api_key("viewer", _SCAN_READ_SCOPES)),
+    ],
     service: Annotated[ScanService, Depends(get_scan_service)],
     domain_id: Annotated[UUID | None, Query()] = None,
     cursor: Annotated[datetime | None, Query()] = None,
@@ -78,13 +127,45 @@ async def list_scans(
 
 
 @router.get(
-    "/{scan_id}",
+    "/domains/{domain_id}/scans",
+    response_model=ScanListResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def list_domain_scans(
+    domain_id: UUID,
+    auth: Annotated[
+        AuthContext,
+        Depends(require_org_role_or_api_key("viewer", _SCAN_READ_SCOPES)),
+    ],
+    service: Annotated[ScanService, Depends(get_scan_service)],
+    cursor: Annotated[datetime | None, Query()] = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+) -> ScanListResponse:
+    """List scan jobs for a specific domain with cursor pagination."""
+    jobs, next_cursor = await service.list_scans(
+        auth,
+        domain_id=domain_id,
+        cursor=cursor,
+        limit=limit,
+    )
+    return ScanListResponse(
+        items=[ScanJobResponse.model_validate(job) for job in jobs],
+        next_cursor=next_cursor,
+        limit=limit,
+    )
+
+
+@router.get(
+    "/scans/{scan_id}",
     response_model=ScanJobResponse,
     status_code=status.HTTP_200_OK,
 )
 async def get_scan(
     scan_id: UUID,
-    auth: Annotated[AuthContext, Depends(require_org_role(_VIEWER_ROLES))],
+    auth: Annotated[
+        AuthContext,
+        Depends(require_org_role_or_api_key("viewer", _SCAN_READ_SCOPES)),
+    ],
     service: Annotated[ScanService, Depends(get_scan_service)],
 ) -> ScanJobResponse:
     """Retrieve a single tenant-scoped scan job."""
@@ -93,7 +174,7 @@ async def get_scan(
 
 
 @router.post(
-    "/{scan_id}/cancel",
+    "/scans/{scan_id}/cancel",
     response_model=ScanJobResponse,
     status_code=status.HTTP_200_OK,
 )
@@ -103,7 +184,7 @@ async def cancel_scan(
     auth: Annotated[AuthContext, Depends(require_org_role(_MEMBER_ROLES))],
     service: Annotated[ScanService, Depends(get_scan_service)],
 ) -> ScanJobResponse:
-    """Cancel an active queued or running scan job."""
+    """Cancel an active queued or running scan job (human member+ only)."""
     job = await service.cancel_scan(
         auth,
         scan_id=scan_id,
@@ -113,13 +194,16 @@ async def cancel_scan(
 
 
 @router.get(
-    "/{scan_id}/findings",
+    "/scans/{scan_id}/findings",
     response_model=ScanFindingsResponse,
     status_code=status.HTTP_200_OK,
 )
 async def list_scan_findings(
     scan_id: UUID,
-    auth: Annotated[AuthContext, Depends(require_org_role(_VIEWER_ROLES))],
+    auth: Annotated[
+        AuthContext,
+        Depends(require_org_role_or_api_key("viewer", "findings:read")),
+    ],
     service: Annotated[ScanService, Depends(get_scan_service)],
     severity: Annotated[FindingSeverity | None, Query()] = None,
     finding_status: Annotated[FindingStatus | None, Query(alias="status")] = None,

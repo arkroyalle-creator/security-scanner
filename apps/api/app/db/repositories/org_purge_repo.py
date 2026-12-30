@@ -38,7 +38,7 @@ async def get_or_create_purge_job(
     session: AsyncSession,
     organization_id: UUID,
     *,
-    requested_by: UUID,
+    requested_by: UUID | None,
     idempotency_key: str,
 ) -> tuple[OrgPurgeJob, bool]:
     """Idempotently retrieve or insert an org_purge_jobs record by idempotency_key."""

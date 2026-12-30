@@ -75,7 +75,7 @@ async def update_finding_status(
     finding_id: UUID,
     *,
     new_status: str,
-    actor_user_id: UUID,
+    actor_user_id: UUID | None,
     note: str | None = None,
 ) -> tuple[Finding, FindingEvent] | None:
     """Row-lock finding, update status, and append a FindingEvent(status_changed)."""

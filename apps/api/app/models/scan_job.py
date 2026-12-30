@@ -31,7 +31,7 @@ class ScanJob(Base):
     __tablename__ = "scan_jobs"
     __table_args__ = (
         CheckConstraint(
-            "trigger_type IN ('manual', 'scheduled', 'ci_webhook')",
+            "trigger_type IN ('manual', 'scheduled', 'ci_webhook', 'api', 'github_action')",
             name="trigger_type",
         ),
         CheckConstraint(

@@ -5,13 +5,11 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, status
 
-from app.core.auth import AuthContext, require_org_role
+from app.core.auth import AuthContext, require_org_role_or_api_key
 from app.schemas.asset import AssetInventoryResponse
 from app.services.asset_service import AssetService, get_asset_service
 
 router = APIRouter(prefix="/orgs/{org_id}/domains/{domain_id}/assets", tags=["assets"])
-
-_VIEWER_ROLES = ("owner", "admin", "member", "viewer")
 
 
 @router.get(
@@ -21,7 +19,10 @@ _VIEWER_ROLES = ("owner", "admin", "member", "viewer")
 )
 async def list_domain_assets(
     domain_id: UUID,
-    auth: Annotated[AuthContext, Depends(require_org_role(_VIEWER_ROLES))],
+    auth: Annotated[
+        AuthContext,
+        Depends(require_org_role_or_api_key("viewer", "findings:read")),
+    ],
     service: Annotated[AssetService, Depends(get_asset_service)],
     is_active: Annotated[bool | None, Query()] = None,
     tech: Annotated[str | None, Query(max_length=64)] = None,

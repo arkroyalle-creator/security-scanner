@@ -1,6 +1,5 @@
 """Scoped API key generation, SHA-256 hashing, listing, and revocation service."""
 
-import hashlib
 import secrets
 from datetime import UTC, datetime
 from typing import Annotated
@@ -12,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.auth import AuthContext
 from app.core.config import Settings, get_app_settings
 from app.core.guardrails.redactor import redact_text
+from app.core.security import hash_api_key
 from app.db.repositories import api_key_repo, audit_repo
 from app.db.session import get_db
 from app.models.api_key import ApiKey
@@ -19,10 +19,7 @@ from app.services.exceptions import ApiKeyNotFoundError
 
 _API_KEY_PREFIX = "secscan_k_"
 
-
-def hash_api_key(plaintext: str, *, salt: str) -> str:
-    """Compute salted SHA-256 hex digest for API key storage (never store plaintext)."""
-    return hashlib.sha256(f"{salt}:{plaintext}".encode()).hexdigest()
+__all__ = ["ApiKeyService", "get_api_key_service", "hash_api_key"]
 
 
 class ApiKeyService:

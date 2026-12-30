@@ -7,7 +7,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
-TriggerType = Literal["manual", "scheduled", "ci_webhook"]
+TriggerType = Literal["manual", "scheduled", "ci_webhook", "api", "github_action"]
 FindingSeverity = Literal["critical", "high", "medium", "low", "info"]
 FindingStatus = Literal["open", "acknowledged", "fixed", "false_positive", "accepted_risk"]
 
@@ -16,7 +16,15 @@ class ScanTriggerRequest(BaseModel):
     """Request body for POST /api/v1/orgs/{org_id}/scans."""
 
     domain_id: UUID
-    trigger_type: TriggerType = "manual"
+    trigger_type: TriggerType | None = None
+
+
+class DomainScanTriggerRequest(BaseModel):
+    """Optional request body for POST /api/v1/orgs/{org_id}/domains/{domain_id}/scans."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    trigger_type: TriggerType | None = None
 
 
 class ScanJobResponse(BaseModel):

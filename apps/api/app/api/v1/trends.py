@@ -5,13 +5,11 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, status
 
-from app.core.auth import AuthContext, require_org_role
+from app.core.auth import AuthContext, require_org_role_or_api_key
 from app.schemas.trend import DomainTrendsResponse
 from app.services.trend_service import TrendService, get_trend_service
 
 router = APIRouter(prefix="/orgs/{org_id}/domains/{domain_id}/trends", tags=["trends"])
-
-_VIEWER_ROLES = ("owner", "admin", "member", "viewer")
 
 
 @router.get(
@@ -21,7 +19,10 @@ _VIEWER_ROLES = ("owner", "admin", "member", "viewer")
 )
 async def get_domain_trends(
     domain_id: UUID,
-    auth: Annotated[AuthContext, Depends(require_org_role(_VIEWER_ROLES))],
+    auth: Annotated[
+        AuthContext,
+        Depends(require_org_role_or_api_key("viewer", "findings:read")),
+    ],
     service: Annotated[TrendService, Depends(get_trend_service)],
     limit: Annotated[int, Query(ge=1, le=52)] = 12,
 ) -> DomainTrendsResponse:

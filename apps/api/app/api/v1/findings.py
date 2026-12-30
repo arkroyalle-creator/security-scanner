@@ -6,7 +6,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, status
 
-from app.core.auth import AuthContext, require_org_role
+from app.core.auth import AuthContext, require_org_role, require_org_role_or_api_key
 from app.schemas.finding import (
     DomainFindingsListResponse,
     FindingDetailResponse,
@@ -19,7 +19,6 @@ from app.services.finding_service import FindingService, get_finding_service
 
 router = APIRouter(prefix="/orgs/{org_id}", tags=["findings"])
 
-_VIEWER_ROLES = ("owner", "admin", "member", "viewer")
 _ADMIN_ROLES = ("owner", "admin")
 
 
@@ -36,7 +35,10 @@ def _extract_client_ip(request: Request) -> str | None:
 )
 async def list_domain_findings(
     domain_id: UUID,
-    auth: Annotated[AuthContext, Depends(require_org_role(_VIEWER_ROLES))],
+    auth: Annotated[
+        AuthContext,
+        Depends(require_org_role_or_api_key("viewer", "findings:read")),
+    ],
     service: Annotated[FindingService, Depends(get_finding_service)],
     severity: Annotated[FindingSeverity | None, Query()] = None,
     finding_status: Annotated[FindingStatus | None, Query(alias="status")] = None,
@@ -67,7 +69,10 @@ async def list_domain_findings(
 )
 async def get_finding_detail(
     finding_id: UUID,
-    auth: Annotated[AuthContext, Depends(require_org_role(_VIEWER_ROLES))],
+    auth: Annotated[
+        AuthContext,
+        Depends(require_org_role_or_api_key("viewer", "findings:read")),
+    ],
     service: Annotated[FindingService, Depends(get_finding_service)],
 ) -> FindingDetailResponse:
     """Retrieve full finding detail including ai_triage JSONB and event timeline."""

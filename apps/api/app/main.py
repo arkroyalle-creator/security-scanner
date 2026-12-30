@@ -213,6 +213,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "Authorization",
             "Content-Type",
             "X-User-ID",
+            "X-API-Key",
+            "X-SecScan-Trigger",
             "X-Request-ID",
             "Idempotency-Key",
         ],
