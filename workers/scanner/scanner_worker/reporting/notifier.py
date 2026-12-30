@@ -1,11 +1,13 @@
-"""HMAC-signed SSRF-checked webhook and Resend email notification dispatcher."""
+"""HMAC-signed SSRF-checked webhook, Slack, Discord, Telegram, and Resend email dispatcher."""
 
 import hashlib
 import hmac
 import ipaddress
 import json
+import re
 import time
 import uuid
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlsplit
@@ -25,6 +27,14 @@ from scanner_worker.guardrails import (
     validate_ip,
 )
 from scanner_worker.logging import get_logger
+from scanner_worker.reporting.channel_formatters import (
+    AlertEvent,
+    AlertFindingSummary,
+    format_discord_payload,
+    format_generic_webhook_payload,
+    format_slack_payload,
+    format_telegram_payload,
+)
 from scanner_worker.reporting.crypto import decrypt_config
 
 logger = get_logger(__name__)
@@ -37,6 +47,16 @@ _SEVERITY_RANK: dict[str, int] = {
     "critical": 4,
 }
 _RESEND_EMAILS_URL = "https://api.resend.com/emails"
+_TELEGRAM_API_BASE = "https://api.telegram.org"
+_BOT_TOKEN_PATH_RE = re.compile(r"/bot[^/\s\"']+/")
+_QUERY_STRING_RE = re.compile(r"\?[^\s\"']+")
+
+
+def sanitize_delivery_error(detail: str) -> str:
+    """Scrub Telegram bot tokens, query strings, and secret patterns before DB persistence."""
+    cleaned = _BOT_TOKEN_PATH_RE.sub("/bot[REDACTED]/", detail)
+    cleaned = _QUERY_STRING_RE.sub("?[REDACTED]", cleaned)
+    return redact_text(cleaned, max_length=500)
 
 
 def compute_hmac_signature(secret: str, timestamp: str, body_bytes: bytes) -> str:
@@ -115,16 +135,42 @@ class NotificationDispatcher:
         *,
         content: bytes,
         headers: dict[str, str],
+        pinned_ip: str | None = None,
     ) -> httpx.Response:
+        parsed = urlsplit(url)
+        raw_host = parsed.hostname or ""
+        ascii_sni = raw_host.encode("idna").decode("ascii") if raw_host else ""
+        is_https = parsed.scheme.lower() == "https"
+        extensions: dict[str, object] = (
+            {"sni_hostname": ascii_sni} if (is_https and ascii_sni) else {}
+        )
+
         if self._http_client is not None:
             return await self._http_client.post(
                 url,
                 content=content,
                 headers=headers,
+                extensions=extensions,
                 timeout=self._timeout_seconds,
             )
+
+        target_url = url
+        req_headers = dict(headers)
+        if pinned_ip:
+            ip_host = f"[{pinned_ip}]" if ":" in pinned_ip else pinned_ip
+            port_suffix = f":{parsed.port}" if parsed.port is not None else ""
+            path = parsed.path or "/"
+            query_suffix = f"?{parsed.query}" if parsed.query else ""
+            target_url = f"{parsed.scheme.lower()}://{ip_host}{port_suffix}{path}{query_suffix}"
+            req_headers["Host"] = f"{raw_host}{port_suffix}"
+
         async with httpx.AsyncClient(follow_redirects=False, timeout=self._timeout_seconds) as cli:
-            return await cli.post(url, content=content, headers=headers)
+            return await cli.post(
+                target_url,
+                content=content,
+                headers=req_headers,
+                extensions=extensions,
+            )
 
     async def _record_delivery(
         self,
@@ -148,7 +194,7 @@ class NotificationDispatcher:
                 attempt_number=1,
                 http_status=http_status,
                 status=status,
-                error_detail=redact_text(error_detail, max_length=500) if error_detail else None,
+                error_detail=sanitize_delivery_error(error_detail) if error_detail else None,
                 created_at=datetime.now(UTC),
             )
         )
@@ -163,7 +209,7 @@ class NotificationDispatcher:
         scan_job_id: UUID,
         channel_type: str,
         config: dict[str, Any],
-        event_payload: dict[str, Any],
+        alert_event: AlertEvent,
     ) -> str:
         raw_url = str(config.get("url") or "").strip()
         if not raw_url:
@@ -178,7 +224,7 @@ class NotificationDispatcher:
             return "failed"
 
         try:
-            validated_url, _ips = await validate_webhook_destination_url(
+            validated_url, ips = await validate_webhook_destination_url(
                 raw_url,
                 env=self._env,
                 host_resolver=self._host_resolver,
@@ -200,23 +246,11 @@ class NotificationDispatcher:
             return "failed"
 
         if channel_type == "slack":
-            wire_body: dict[str, Any] = {
-                "text": (
-                    f"[SecScan] Scan completed for {event_payload['domain']} "
-                    f"(Score: {event_payload['score']}/100, "
-                    f"Findings: {event_payload['findings_summary'].get('total', 0)})"
-                ),
-                "secscan_event": event_payload,
-            }
+            wire_body: dict[str, Any] = format_slack_payload(alert_event)
         elif channel_type == "discord":
-            wire_body = {
-                "content": (
-                    f"**SecScan** completed scan for `{event_payload['domain']}` "
-                    f"— Score: **{event_payload['score']}/100**"
-                ),
-            }
+            wire_body = format_discord_payload(alert_event)
         else:
-            wire_body = event_payload
+            wire_body = format_generic_webhook_payload(alert_event)
 
         body_bytes = json.dumps(wire_body, separators=(",", ":"), sort_keys=True).encode("utf-8")
         timestamp = str(int(time.time()))
@@ -227,14 +261,17 @@ class NotificationDispatcher:
             "X-SecScan-Timestamp": timestamp,
         }
         if signing_secret:
-            headers["X-SecScan-Signature"] = compute_hmac_signature(
-                signing_secret,
-                timestamp,
-                body_bytes,
-            )
+            sig = compute_hmac_signature(signing_secret, timestamp, body_bytes)
+            headers["X-SecScan-Signature"] = sig
+            headers["X-SecScan-Signature-256"] = sig
 
         try:
-            resp = await self._post_json(validated_url, content=body_bytes, headers=headers)
+            resp = await self._post_json(
+                validated_url,
+                content=body_bytes,
+                headers=headers,
+                pinned_ip=ips[0] if ips else None,
+            )
         except (httpx.HTTPError, OSError, TimeoutError) as exc:
             await self._record_delivery(
                 session,
@@ -242,7 +279,7 @@ class NotificationDispatcher:
                 channel_id=channel_id,
                 scan_job_id=scan_job_id,
                 status="failed",
-                error_detail=f"Transport error: {type(exc).__name__}",
+                error_detail=f"Transport error ({type(exc).__name__}): {exc}",
             )
             return "failed"
 
@@ -268,6 +305,97 @@ class NotificationDispatcher:
         )
         return "failed"
 
+    async def _dispatch_telegram_channel(
+        self,
+        session: AsyncSession,
+        *,
+        organization_id: UUID,
+        channel_id: UUID,
+        scan_job_id: UUID,
+        config: dict[str, Any],
+        alert_event: AlertEvent,
+    ) -> str:
+        bot_token = str(config.get("bot_token") or "").strip()
+        chat_id = str(config.get("chat_id") or "").strip()
+        custom_url = str(config.get("url") or "").strip()
+        if not chat_id or (not bot_token and not custom_url):
+            await self._record_delivery(
+                session,
+                organization_id=organization_id,
+                channel_id=channel_id,
+                scan_job_id=scan_job_id,
+                status="failed",
+                error_detail="Missing Telegram bot_token or chat_id in channel configuration.",
+            )
+            return "failed"
+
+        raw_url = custom_url if custom_url else f"{_TELEGRAM_API_BASE}/bot{bot_token}/sendMessage"
+        try:
+            validated_url, ips = await validate_webhook_destination_url(
+                raw_url,
+                env=self._env,
+                host_resolver=self._host_resolver,
+            )
+        except SSRFBlockedError as exc:
+            await self._record_delivery(
+                session,
+                organization_id=organization_id,
+                channel_id=channel_id,
+                scan_job_id=scan_job_id,
+                status="failed",
+                error_detail=f"SSRF blocked: {exc}",
+            )
+            return "failed"
+
+        wire_body = format_telegram_payload(alert_event, chat_id)
+        body_bytes = json.dumps(wire_body, separators=(",", ":"), sort_keys=True).encode("utf-8")
+
+        try:
+            resp = await self._post_json(
+                validated_url,
+                content=body_bytes,
+                headers={
+                    "Content-Type": "application/json",
+                    "User-Agent": "SecScan-Notifier/1.0",
+                },
+                pinned_ip=ips[0] if ips else None,
+            )
+        except (httpx.HTTPError, OSError, TimeoutError) as exc:
+            await self._record_delivery(
+                session,
+                organization_id=organization_id,
+                channel_id=channel_id,
+                scan_job_id=scan_job_id,
+                status="failed",
+                error_detail=f"Telegram transport error ({type(exc).__name__}): {exc}",
+            )
+            return "failed"
+
+        if 200 <= resp.status_code < 300:
+            await self._record_delivery(
+                session,
+                organization_id=organization_id,
+                channel_id=channel_id,
+                scan_job_id=scan_job_id,
+                status="delivered",
+                http_status=resp.status_code,
+            )
+            return "delivered"
+
+        await self._record_delivery(
+            session,
+            organization_id=organization_id,
+            channel_id=channel_id,
+            scan_job_id=scan_job_id,
+            status="failed",
+            http_status=resp.status_code,
+            error_detail=(
+                f"Telegram API returned HTTP {resp.status_code} "
+                f"({urlsplit(validated_url).path})"
+            ),
+        )
+        return "failed"
+
     async def _dispatch_email_channel(
         self,
         session: AsyncSession,
@@ -276,7 +404,7 @@ class NotificationDispatcher:
         channel_id: UUID,
         scan_job_id: UUID,
         config: dict[str, Any],
-        event_payload: dict[str, Any],
+        alert_event: AlertEvent,
     ) -> str:
         if not self._resend_api_key:
             logger.info("notification_email_skipped_no_api_key", channel_id=str(channel_id))
@@ -294,18 +422,20 @@ class NotificationDispatcher:
             )
             return "failed"
 
-        email_body = json.dumps({
-            "from": self._resend_from_email,
-            "to": [recipient],
-            "subject": (
-                f"SecScan Report: {event_payload['domain']} "
-                f"(Score {event_payload['score']}/100)"
-            ),
-            "text": (
-                f"Security scan {event_payload['scan_job_id']} completed for "
-                f"{event_payload['domain']} with score {event_payload['score']}/100."
-            ),
-        }).encode("utf-8")
+        email_body = json.dumps(
+            {
+                "from": self._resend_from_email,
+                "to": [recipient],
+                "subject": (
+                    f"SecScan Report: {alert_event.domain_hostname} "
+                    f"(Score {alert_event.security_score}/100)"
+                ),
+                "text": (
+                    f"Security scan {alert_event.scan_job_id} completed for "
+                    f"{alert_event.domain_hostname} with score {alert_event.security_score}/100."
+                ),
+            }
+        ).encode("utf-8")
 
         try:
             resp = await self._post_json(
@@ -358,6 +488,10 @@ class NotificationDispatcher:
         domain_hostname: str,
         score: int,
         findings_summary: dict[str, int],
+        score_delta: int | None = None,
+        new_findings_count: int = 0,
+        top_findings: Sequence[AlertFindingSummary] = (),
+        report_language: str = "en",
     ) -> dict[str, int]:
         """Dispatch alerts to all matching enabled channels (errors never fail the scan)."""
         from scanner_worker.db import notification_channels_table
@@ -377,15 +511,17 @@ class NotificationDispatcher:
             )
         ).all()
 
-        event_payload: dict[str, Any] = {
-            "event": "scan.completed",
-            "organization_id": str(organization_id),
-            "scan_job_id": str(scan_job_id),
-            "domain": domain_hostname,
-            "score": score,
-            "findings_summary": findings_summary,
-            "timestamp": datetime.now(UTC).isoformat(),
-        }
+        alert_event = AlertEvent(
+            organization_id=organization_id,
+            domain_hostname=domain_hostname,
+            scan_job_id=scan_job_id,
+            security_score=score,
+            score_delta=score_delta,
+            new_findings_count=new_findings_count,
+            severity_counts=dict(findings_summary),
+            top_findings=tuple(top_findings[:5]),
+            report_language=report_language,
+        )
 
         stats = {"delivered": 0, "failed": 0, "skipped": 0}
         for row in rows:
@@ -423,7 +559,16 @@ class NotificationDispatcher:
                     scan_job_id=scan_job_id,
                     channel_type=channel_type,
                     config=config,
-                    event_payload=event_payload,
+                    alert_event=alert_event,
+                )
+            elif channel_type == "telegram":
+                outcome = await self._dispatch_telegram_channel(
+                    session,
+                    organization_id=organization_id,
+                    channel_id=channel_id,
+                    scan_job_id=scan_job_id,
+                    config=config,
+                    alert_event=alert_event,
                 )
             elif channel_type == "email":
                 outcome = await self._dispatch_email_channel(
@@ -432,7 +577,7 @@ class NotificationDispatcher:
                     channel_id=channel_id,
                     scan_job_id=scan_job_id,
                     config=config,
-                    event_payload=event_payload,
+                    alert_event=alert_event,
                 )
             else:
                 outcome = "skipped"

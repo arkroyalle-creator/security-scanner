@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 ChannelType = Literal["email", "slack", "discord", "telegram", "webhook"]
 ChannelMinSeverity = Literal["critical", "high", "medium", "low", "info"]
+DeliveryStatus = Literal["pending", "delivered", "failed"]
 
 
 class NotificationChannelCreateRequest(BaseModel):
@@ -42,3 +43,27 @@ class NotificationChannelListResponse(BaseModel):
     """List response for tenant notification channels."""
 
     items: list[NotificationChannelResponse]
+
+
+class WebhookDeliveryItem(BaseModel):
+    """Single notification delivery attempt log entry (never exposes channel secrets)."""
+
+    model_config = ConfigDict(from_attributes=True, frozen=True)
+
+    id: UUID
+    channel_id: UUID
+    scan_job_id: UUID | None
+    attempt_number: int
+    http_status: int | None
+    status: DeliveryStatus
+    error_detail: str | None
+    created_at: datetime
+
+
+class WebhookDeliveryListResponse(BaseModel):
+    """Paginated/capped delivery history list for a single notification channel."""
+
+    model_config = ConfigDict(frozen=True)
+
+    channel_id: UUID
+    items: list[WebhookDeliveryItem]

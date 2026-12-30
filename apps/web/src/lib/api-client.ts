@@ -25,6 +25,7 @@ import type {
   ScanListResponse,
   ScanReportMeta,
   TriageableFindingStatus,
+  WebhookDeliveryListResponse,
   WorkspaceCredentials,
 } from "./types";
 
@@ -478,6 +479,19 @@ export async function deleteNotificationChannel(
   return requestJson<void>(
     `/api/v1/orgs/${orgId}/notification-channels/${encodeURIComponent(channelId)}`,
     { method: "DELETE", creds },
+  );
+}
+
+export async function listChannelDeliveries(
+  creds: WorkspaceCredentials,
+  channelId: string,
+  limit = 20,
+): Promise<WebhookDeliveryListResponse> {
+  const orgId = encodeURIComponent(creds.organizationId.trim());
+  const params = new URLSearchParams({ limit: String(limit) });
+  return requestJson<WebhookDeliveryListResponse>(
+    `/api/v1/orgs/${orgId}/notification-channels/${encodeURIComponent(channelId)}/deliveries?${params.toString()}`,
+    { creds },
   );
 }
 

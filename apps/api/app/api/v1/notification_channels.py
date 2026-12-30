@@ -3,13 +3,15 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Request, Response, status
+from fastapi import APIRouter, Depends, Query, Request, Response, status
 
 from app.core.auth import AuthContext, require_org_role
 from app.schemas.notification import (
     NotificationChannelCreateRequest,
     NotificationChannelListResponse,
     NotificationChannelResponse,
+    WebhookDeliveryItem,
+    WebhookDeliveryListResponse,
 )
 from app.services.notification_service import (
     MaskedChannelView,
@@ -20,6 +22,7 @@ from app.services.notification_service import (
 router = APIRouter(prefix="/orgs/{org_id}/notification-channels", tags=["notification-channels"])
 
 _ADMIN_ROLES = ("owner", "admin")
+_VIEWER_ROLES = ("owner", "admin", "member", "viewer")
 
 
 def _extract_client_ip(request: Request) -> str | None:
@@ -78,6 +81,25 @@ async def list_notification_channels(
     """List tenant notification channels with all secret values masked."""
     views = await service.list_channels(auth)
     return NotificationChannelListResponse(items=[_to_response(v) for v in views])
+
+
+@router.get(
+    "/{channel_id}/deliveries",
+    response_model=WebhookDeliveryListResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def list_channel_deliveries(
+    channel_id: UUID,
+    auth: Annotated[AuthContext, Depends(require_org_role(_VIEWER_ROLES))],
+    service: Annotated[NotificationService, Depends(get_notification_service)],
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+) -> WebhookDeliveryListResponse:
+    """List recent sanitized delivery attempts for a tenant notification channel (viewer+)."""
+    deliveries = await service.list_channel_deliveries(auth, channel_id, limit=limit)
+    return WebhookDeliveryListResponse(
+        channel_id=channel_id,
+        items=[WebhookDeliveryItem.model_validate(d) for d in deliveries],
+    )
 
 
 @router.delete(

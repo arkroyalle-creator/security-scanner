@@ -739,6 +739,30 @@ _TEMPLATES: dict[tuple[str, str], _FallbackTemplate] = {
             "# never rely on frontend route obscurity for authorization."
         ),
     ),
+    ("subdomain_takeover_risk", "dns_dangling_cname_takeover_risk"): _FallbackTemplate(
+        executive_summary=(
+            "A verified subdomain's DNS CNAME points to a deprovisioned or unclaimed cloud/SaaS "
+            "endpoint, creating a high-severity subdomain takeover risk (CWE-350)."
+        ),
+        business_risk=(
+            "An external actor can register the unclaimed cloud resource to serve malicious "
+            "content on your trusted domain, steal wildcard cookies, or bypass CSP/CORS policies."
+        ),
+        false_positive_prob=0.05,
+        false_positive_reason=(
+            "Confirmed via passive DNS CNAME match combined with provider NXDOMAIN or unclaimed "
+            "error fingerprint."
+        ),
+        remediation_steps=(
+            "Delete the stale CNAME record in your authoritative DNS zone if no longer needed.",
+            "Alternatively, re-provision and claim the target resource in your cloud account.",
+            "Audit DNS zones after tearing down GitHub Pages, S3, Heroku, Azure, or Vercel apps.",
+        ),
+        code_fix_snippet=(
+            "# Remove the dangling DNS record at your DNS provider (Cloudflare/Route53):\n"
+            "# DELETE CNAME <subdomain>.yourdomain.com -> <unclaimed-cloud-target>"
+        ),
+    ),
 }
 
 _LOCALIZED_SEVERITY: dict[ReportLanguage, dict[str, str]] = {
@@ -905,6 +929,10 @@ _LOCALIZED_CHECK_TITLES: dict[tuple[str, str], dict[str, str]] = {
     ("js_analyzer", "js_internal_endpoints_discovered"): {
         "ckb": "دۆزینەوەی ناونیشانە ناوخۆییەکانی API لە کۆدی JavaScript",
         "ar": "اكتشاف مسارات API داخلية مذكورة في ملفات JavaScript العامة",
+    },
+    ("subdomain_takeover_risk", "dns_dangling_cname_takeover_risk"): {
+        "ckb": "مەترسی دەستبەسەرداگرتنی سەبدۆمەین بەهۆی تۆماری CNAMEـی هەڵواسراو (CWE-350)",
+        "ar": "خطر الاستيلاء على النطاق الفرعي بسبب سجل CNAME معلّق (CWE-350)",
     },
 }
 

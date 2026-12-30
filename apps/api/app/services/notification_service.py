@@ -26,6 +26,7 @@ from app.core.guardrails.ssrf import (
 from app.db.repositories import audit_repo, notification_repo
 from app.db.session import get_db
 from app.models.notification_channel import NotificationChannel
+from app.models.webhook_delivery import WebhookDelivery
 from app.services.domain_service import get_host_resolver
 from app.services.exceptions import (
     InvalidNotificationConfigError,
@@ -238,6 +239,30 @@ class NotificationService:
         """List organization notification channels with all secret fields masked."""
         channels = await notification_repo.list_channels(self._session, auth.organization_id)
         return [self._to_masked_view(ch) for ch in channels]
+
+    async def list_channel_deliveries(
+        self,
+        auth: AuthContext,
+        channel_id: UUID,
+        *,
+        limit: int = 20,
+    ) -> list[WebhookDelivery]:
+        """Verify channel ownership in tenant org and return recent delivery logs (INV-02)."""
+        channel = await notification_repo.get_channel(
+            self._session,
+            auth.organization_id,
+            channel_id,
+        )
+        if channel is None:
+            raise NotificationChannelNotFoundError(
+                f"Notification channel '{channel_id}' not found.",
+            )
+        return await notification_repo.list_channel_deliveries(
+            self._session,
+            auth.organization_id,
+            channel_id,
+            limit=limit,
+        )
 
     async def delete_channel(
         self,

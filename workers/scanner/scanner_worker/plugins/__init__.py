@@ -16,6 +16,12 @@ from scanner_worker.plugins.js_analyzer_plugin import (
 from scanner_worker.plugins.nuclei_plugin import NucleiSafePlugin
 from scanner_worker.plugins.passive_http_plugin import PassiveHttpHygienePlugin
 from scanner_worker.plugins.subfinder_plugin import SubfinderPlugin, is_in_scope_subdomain
+from scanner_worker.plugins.takeover_risk_plugin import (
+    TAKEOVER_SIGNATURES,
+    SubdomainTakeoverRiskPlugin,
+    TakeoverSignature,
+    match_takeover_provider,
+)
 from scanner_worker.plugins.tech_fingerprint_plugin import (
     TechFingerprintPlugin,
     TechFingerprintResult,
@@ -25,7 +31,7 @@ from scanner_worker.plugins.wildcard_filter import WildcardFilter
 
 
 def build_default_plugins() -> tuple[BaseScannerPlugin, ...]:
-    """Return the default curated, non-overlapping 3-phase scanner plugin pipeline (6 plugins)."""
+    """Return the default curated, non-overlapping 3-phase scanner plugin pipeline (7 plugins)."""
     return (
         SubfinderPlugin(),
         EmailSecurityPlugin(),
@@ -33,10 +39,12 @@ def build_default_plugins() -> tuple[BaseScannerPlugin, ...]:
         PassiveHttpHygienePlugin(),
         ApiSecurityPlugin(),
         JsAnalyzerPlugin(),
+        SubdomainTakeoverRiskPlugin(),
     )
 
 
 __all__ = [
+    "TAKEOVER_SIGNATURES",
     "ApiSecurityPlugin",
     "DnsHygienePlugin",
     "EmailSecurityPlugin",
@@ -44,7 +52,9 @@ __all__ = [
     "NucleiSafePlugin",
     "PassiveHttpHygienePlugin",
     "RedactedSecretMatch",
+    "SubdomainTakeoverRiskPlugin",
     "SubfinderPlugin",
+    "TakeoverSignature",
     "TechFingerprintPlugin",
     "TechFingerprintResult",
     "WildcardFilter",
@@ -55,5 +65,6 @@ __all__ = [
     "fingerprint_http_response",
     "is_in_scope_subdomain",
     "is_valid_sourcemap_json",
+    "match_takeover_provider",
     "scan_js_for_secrets",
 ]

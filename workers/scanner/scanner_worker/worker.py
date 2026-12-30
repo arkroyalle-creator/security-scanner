@@ -67,6 +67,7 @@ from scanner_worker.maintenance import (
 from scanner_worker.metrics import WorkerMetricsRecorder
 from scanner_worker.plugins import build_default_plugins
 from scanner_worker.reporting import (
+    AlertFindingSummary,
     BuiltReportResult,
     ExecutiveReportData,
     LocalFileReportStorage,
@@ -967,7 +968,25 @@ async def run_scan_job(
                 await metrics.record_phase_duration("pdf_render", time.perf_counter() - pdf_started)
 
             try:
+                sev_rank = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
+                top_alert_findings = tuple(
+                    AlertFindingSummary(
+                        title=f.title,
+                        severity=f.severity,
+                        affected_url=f.location,
+                    )
+                    for f in sorted(
+                        all_findings,
+                        key=lambda item: (sev_rank.get(item.severity, 5), item.title),
+                    )[:5]
+                )
                 async with session_factory() as notify_session:
+                    raw_notify_lang = await notify_session.scalar(
+                        select(organizations_table.c.report_language).where(
+                            organizations_table.c.id == org_uuid
+                        )
+                    )
+                    notify_lang = _normalize_report_language(raw_notify_lang)
                     notification_stats = await notifier.dispatch_scan_completed(
                         notify_session,
                         organization_id=org_uuid,
@@ -975,6 +994,9 @@ async def run_scan_job(
                         domain_hostname=hostname,
                         score=score,
                         findings_summary=summary,
+                        new_findings_count=diff_stats.get("detected", 0),
+                        top_findings=top_alert_findings,
+                        report_language=notify_lang,
                     )
                     await notify_session.commit()
             except Exception as exc:

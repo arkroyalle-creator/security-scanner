@@ -1,5 +1,13 @@
 """Reporting package: envelope crypto, PDF containment sanitizer, WeasyPrint builder, notifier."""
 
+from scanner_worker.reporting.channel_formatters import (
+    AlertEvent,
+    AlertFindingSummary,
+    format_discord_payload,
+    format_generic_webhook_payload,
+    format_slack_payload,
+    format_telegram_payload,
+)
 from scanner_worker.reporting.crypto import (
     EnvelopeCryptoError,
     decode_aes256_key,
@@ -9,6 +17,7 @@ from scanner_worker.reporting.crypto import (
 from scanner_worker.reporting.notifier import (
     NotificationDispatcher,
     compute_hmac_signature,
+    sanitize_delivery_error,
     validate_webhook_destination_url,
 )
 from scanner_worker.reporting.pdf_builder import (
@@ -28,6 +37,8 @@ from scanner_worker.reporting.sanitize import (
 )
 
 __all__ = [
+    "AlertEvent",
+    "AlertFindingSummary",
     "BuiltReportResult",
     "DenyAllURLFetcher",
     "EnvelopeCryptoError",
@@ -43,7 +54,12 @@ __all__ = [
     "decode_aes256_key",
     "decrypt_config",
     "encrypt_config",
+    "format_discord_payload",
+    "format_generic_webhook_payload",
+    "format_slack_payload",
+    "format_telegram_payload",
     "render_report_html",
+    "sanitize_delivery_error",
     "strip_dangerous_text",
     "validate_webhook_destination_url",
 ]

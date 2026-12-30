@@ -170,6 +170,21 @@ export interface Dictionary {
       "reports:read": string;
     };
   };
+  notifications: {
+    deliveryHistory: string;
+    hideHistory: string;
+    statusDelivered: string;
+    statusFailed: string;
+    statusPending: string;
+    colStatus: string;
+    colHttpStatus: string;
+    colAttempt: string;
+    colTime: string;
+    colDetail: string;
+    emptyDeliveries: string;
+    loadDeliveriesError: string;
+    refreshDeliveries: string;
+  };
 }
 
 export const DICTIONARIES: Record<Locale, Dictionary> = {
@@ -361,6 +376,21 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
         "reports:read": "Download Reports",
       },
     },
+    notifications: {
+      deliveryHistory: "Delivery History",
+      hideHistory: "Hide History",
+      statusDelivered: "Delivered",
+      statusFailed: "Failed",
+      statusPending: "Pending",
+      colStatus: "Status",
+      colHttpStatus: "HTTP Status",
+      colAttempt: "Attempt",
+      colTime: "Timestamp",
+      colDetail: "Detail",
+      emptyDeliveries: "No deliveries recorded yet.",
+      loadDeliveriesError: "Failed to load delivery history.",
+      refreshDeliveries: "Refresh",
+    },
   },
   ckb: {
     dir: "rtl",
@@ -549,6 +579,21 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
         "domains:read": "خوێندنەوەی دۆمەینەکان",
         "reports:read": "دابەزاندنی ڕاپۆرتەکان",
       },
+    },
+    notifications: {
+      deliveryHistory: "مێژووی ناردن",
+      hideHistory: "شاردنەوەی مێژوو",
+      statusDelivered: "نێردرا",
+      statusFailed: "سەرنەکەوت",
+      statusPending: "لە چاوەڕوانیدا",
+      colStatus: "دۆخ",
+      colHttpStatus: "کۆدی HTTP",
+      colAttempt: "هەوڵ",
+      colTime: "کات",
+      colDetail: "وردەکاری",
+      emptyDeliveries: "هێشتا هیچ ناردنێک تۆمار نەکراوە.",
+      loadDeliveriesError: "هێنانی مێژووی ناردن سەرکەوتوو نەبوو.",
+      refreshDeliveries: "نوێکردنەوە",
     },
   },
 };

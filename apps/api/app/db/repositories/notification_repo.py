@@ -82,6 +82,27 @@ async def delete_channel(
     return result.scalar_one_or_none() is not None
 
 
+async def list_channel_deliveries(
+    session: AsyncSession,
+    organization_id: UUID,
+    channel_id: UUID,
+    *,
+    limit: int = 20,
+) -> list[WebhookDelivery]:
+    """List recent delivery attempts strictly scoped to (organization_id, channel_id)."""
+    stmt = (
+        select(WebhookDelivery)
+        .where(
+            WebhookDelivery.organization_id == organization_id,
+            WebhookDelivery.channel_id == channel_id,
+        )
+        .order_by(desc(WebhookDelivery.created_at), desc(WebhookDelivery.id))
+        .limit(limit)
+    )
+    result = await session.execute(stmt)
+    return list(result.scalars().all())
+
+
 async def list_deliveries(
     session: AsyncSession,
     organization_id: UUID,

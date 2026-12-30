@@ -375,3 +375,21 @@ export interface OrgUsageResponse {
   active_api_keys: number;
   entitlements: PlanEntitlements;
 }
+
+export type DeliveryStatus = "pending" | "delivered" | "failed";
+
+export interface WebhookDeliveryItem {
+  id: string;
+  channel_id: string;
+  scan_job_id: string | null;
+  attempt_number: number;
+  http_status: number | null;
+  status: DeliveryStatus;
+  error_detail: string | null;
+  created_at: string;
+}
+
+export interface WebhookDeliveryListResponse {
+  channel_id: string;
+  items: WebhookDeliveryItem[];
+}
