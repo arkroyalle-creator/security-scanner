@@ -6,6 +6,8 @@ import {
   Check,
   Code2,
   Copy,
+  Download,
+  FileJson2,
   History,
   Loader2,
   RefreshCw,
@@ -19,6 +21,7 @@ import { SeverityBadge } from "@/components/SeverityBadge";
 import { StatusBadge } from "@/components/StatusBadge";
 import {
   ApiError,
+  exportDomainFindings,
   getFindingDetail,
   listDomainFindings,
   triageFinding,
@@ -26,6 +29,7 @@ import {
 import type {
   DomainRecord,
   FindingDetailResponse,
+  FindingExportFormat,
   FindingRecord,
   FindingSeverity,
   FindingStatus,
@@ -47,6 +51,8 @@ export function FindingsTab({ credentials, domains }: FindingsTabProps) {
   const [statusFilter, setStatusFilter] = useState<FindingStatus | "">("");
   const [findings, setFindings] = useState<FindingRecord[]>([]);
   const [loading, setLoading] = useState(false);
+  const [exportingFormat, setExportingFormat] =
+    useState<FindingExportFormat | null>(null);
   const [error, setError] = useState<ApiError | Error | null>(null);
 
   // Detail & AI Triage Drawer state
@@ -154,6 +160,37 @@ export function FindingsTab({ credentials, domains }: FindingsTabProps) {
     }
   }
 
+  async function handleExport(format: FindingExportFormat) {
+    if (!selectedDomainId) return;
+    setExportingFormat(format);
+    setError(null);
+    try {
+      const { blob, filename } = await exportDomainFindings(
+        credentials,
+        selectedDomainId,
+        format,
+        {
+          severity: severityFilter,
+          status: statusFilter,
+        },
+      );
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err : new Error(dict.findingsExport.exportError),
+      );
+    } finally {
+      setExportingFormat(null);
+    }
+  }
+
   return (
     <div className="space-y-5">
       {/* Filter Bar */}
@@ -209,15 +246,55 @@ export function FindingsTab({ credentials, domains }: FindingsTabProps) {
           </select>
         </div>
 
-        <button
-          type="button"
-          onClick={() => void fetchFindings()}
-          disabled={loading || !selectedDomainId}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-300 hover:border-slate-600 hover:text-slate-100 disabled:opacity-50"
-        >
-          <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-          <span>Refresh</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void handleExport("csv")}
+            disabled={!selectedDomainId || exportingFormat !== null}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-50"
+          >
+            {exportingFormat === "csv" ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Download className="h-3.5 w-3.5" />
+            )}
+            <span>
+              {exportingFormat === "csv"
+                ? dict.findingsExport.exporting
+                : dict.findingsExport.exportCsv}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleExport("json")}
+            disabled={!selectedDomainId || exportingFormat !== null}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-3 py-1.5 text-xs font-medium text-cyan-300 hover:bg-cyan-500/20 disabled:opacity-50"
+          >
+            {exportingFormat === "json" ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <FileJson2 className="h-3.5 w-3.5" />
+            )}
+            <span>
+              {exportingFormat === "json"
+                ? dict.findingsExport.exporting
+                : dict.findingsExport.exportJson}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void fetchFindings()}
+            disabled={loading || !selectedDomainId}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-300 hover:border-slate-600 hover:text-slate-100 disabled:opacity-50"
+          >
+            <RefreshCw
+              className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`}
+            />
+            <span>Refresh</span>
+          </button>
+        </div>
       </div>
 
       {error && <ErrorBanner error={error} onDismiss={() => setError(null)} />}

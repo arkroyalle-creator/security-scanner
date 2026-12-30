@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Request, status
+from fastapi import APIRouter, Depends, Query, Request, Response, status
 
 from app.core.auth import AuthContext, require_org_role, require_org_role_or_api_key
 from app.schemas.finding import (
@@ -15,6 +15,11 @@ from app.schemas.finding import (
     FindingTriageResponse,
 )
 from app.schemas.scan import FindingResponse, FindingSeverity, FindingStatus
+from app.services.export_service import (
+    ExportFormat,
+    FindingExportService,
+    get_finding_export_service,
+)
 from app.services.finding_service import FindingService, get_finding_service
 
 router = APIRouter(prefix="/orgs/{org_id}", tags=["findings"])
@@ -59,6 +64,44 @@ async def list_domain_findings(
         items=[FindingResponse.model_validate(item) for item in items],
         next_cursor=next_cursor,
         limit=limit,
+    )
+
+
+@router.get(
+    "/domains/{domain_id}/findings/export",
+    status_code=status.HTTP_200_OK,
+)
+async def export_domain_findings(
+    domain_id: UUID,
+    request: Request,
+    auth: Annotated[
+        AuthContext,
+        Depends(require_org_role_or_api_key("viewer", "findings:read")),
+    ],
+    export_service: Annotated[
+        FindingExportService,
+        Depends(get_finding_export_service),
+    ],
+    export_format: Annotated[ExportFormat, Query(alias="format")] = "csv",
+    severity: Annotated[FindingSeverity | None, Query()] = None,
+    finding_status: Annotated[FindingStatus | None, Query(alias="status")] = None,
+) -> Response:
+    """Export filtered domain findings as CWE-1236 formula-safe CSV or structured JSON."""
+    result = await export_service.export_domain_findings(
+        auth,
+        domain_id,
+        export_format=export_format,
+        severity=severity,
+        status=finding_status,
+        ip_address=_extract_client_ip(request),
+    )
+    return Response(
+        content=result.content,
+        media_type=result.media_type,
+        headers={
+            "X-Content-Type-Options": "nosniff",
+            "Content-Disposition": f'attachment; filename="{result.filename}"',
+        },
     )
 
 

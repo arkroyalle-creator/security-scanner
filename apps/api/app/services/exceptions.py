@@ -62,6 +62,18 @@ class OrganizationNotFoundError(Exception):
     """Raised when an organization record does not exist."""
 
 
+class MemberNotFoundError(Exception):
+    """Raised when an organization member record does not exist within the organization."""
+
+
+class ForbiddenError(Exception):
+    """Raised when an authenticated actor lacks permission for a privileged operation (403)."""
+
+
+class ConflictError(Exception):
+    """Raised when a state or uniqueness/capacity constraint prevents an operation (409)."""
+
+
 class PassiveCheckTimeoutError(Exception):
     """Raised when the passive public security check exceeds its wall-clock budget (504)."""
 

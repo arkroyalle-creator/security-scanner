@@ -29,12 +29,15 @@ from app.db.session import DatabaseSessionProvider, SqlAlchemyDbPinger, create_d
 from app.schemas.health import ProblemDetail
 from app.services.exceptions import (
     ApiKeyNotFoundError,
+    ConflictError,
     DomainAlreadyExistsError,
     DomainNotFoundError,
     DomainNotVerifiedError,
     DomainVerificationFailedError,
     FindingNotFoundError,
+    ForbiddenError,
     InvalidNotificationConfigError,
+    MemberNotFoundError,
     NotificationChannelNotFoundError,
     OrganizationNotFoundError,
     PassiveCheckTimeoutError,
@@ -445,6 +448,33 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             detail=str(exc),
         )
 
+    async def member_not_found_handler(request: Request, exc: Exception) -> JSONResponse:
+        return _problem_response(
+            request,
+            status_code=status.HTTP_404_NOT_FOUND,
+            problem_type="urn:secscan:error:member-not-found",
+            title="Organization Member Not Found",
+            detail=str(exc),
+        )
+
+    async def forbidden_error_handler(request: Request, exc: Exception) -> JSONResponse:
+        return _problem_response(
+            request,
+            status_code=status.HTTP_403_FORBIDDEN,
+            problem_type="urn:secscan:error:forbidden",
+            title="Forbidden",
+            detail=str(exc),
+        )
+
+    async def conflict_error_handler(request: Request, exc: Exception) -> JSONResponse:
+        return _problem_response(
+            request,
+            status_code=status.HTTP_409_CONFLICT,
+            problem_type="urn:secscan:error:conflict",
+            title="Conflict",
+            detail=str(exc),
+        )
+
     async def verification_failed_handler(request: Request, exc: Exception) -> JSONResponse:
         return _problem_response(
             request,
@@ -490,6 +520,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.add_exception_handler(ApiKeyNotFoundError, api_key_not_found_handler)
     app.add_exception_handler(OrganizationNotFoundError, org_not_found_handler)
+    app.add_exception_handler(MemberNotFoundError, member_not_found_handler)
+    app.add_exception_handler(ForbiddenError, forbidden_error_handler)
+    app.add_exception_handler(ConflictError, conflict_error_handler)
     app.add_exception_handler(DomainVerificationFailedError, verification_failed_handler)
     app.add_exception_handler(Exception, unhandled_exception_handler)
 

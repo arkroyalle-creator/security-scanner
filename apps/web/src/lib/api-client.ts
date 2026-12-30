@@ -11,11 +11,15 @@ import type {
   DomainTrendsResponse,
   DomainVerifyResponse,
   FindingDetailResponse,
+  FindingExportFormat,
   FindingSeverity,
   FindingStatus,
   FindingTriageResponse,
+  MemberRole,
   NotificationChannelListResponse,
   NotificationChannelRecord,
+  OrgMemberItem,
+  OrgMemberListResponse,
   OrgSettingsRecord,
   OrgUsageResponse,
   ProblemDetail,
@@ -650,4 +654,118 @@ export async function listAuditLogs(
     `/api/v1/orgs/${orgId}/audit-logs?${search.toString()}`,
     { creds },
   );
+}
+
+// ---------------------------------------------------------------------------
+// Team Members & RBAC Management (Human-Only)
+// ---------------------------------------------------------------------------
+
+export async function listOrgMembers(
+  creds: WorkspaceCredentials,
+): Promise<OrgMemberListResponse> {
+  const orgId = encodeURIComponent(creds.organizationId.trim());
+  return requestJson<OrgMemberListResponse>(`/api/v1/orgs/${orgId}/members`, {
+    creds,
+  });
+}
+
+export async function addOrgMember(
+  creds: WorkspaceCredentials,
+  payload: { user_id: string; role: MemberRole },
+): Promise<OrgMemberItem> {
+  const orgId = encodeURIComponent(creds.organizationId.trim());
+  return requestJson<OrgMemberItem>(`/api/v1/orgs/${orgId}/members`, {
+    method: "POST",
+    creds,
+    body: payload,
+  });
+}
+
+export async function updateOrgMemberRole(
+  creds: WorkspaceCredentials,
+  memberId: string,
+  role: MemberRole,
+): Promise<OrgMemberItem> {
+  const orgId = encodeURIComponent(creds.organizationId.trim());
+  return requestJson<OrgMemberItem>(
+    `/api/v1/orgs/${orgId}/members/${encodeURIComponent(memberId)}`,
+    {
+      method: "PATCH",
+      creds,
+      body: { role },
+    },
+  );
+}
+
+export async function removeOrgMember(
+  creds: WorkspaceCredentials,
+  memberId: string,
+): Promise<void> {
+  const orgId = encodeURIComponent(creds.organizationId.trim());
+  return requestJson<void>(
+    `/api/v1/orgs/${orgId}/members/${encodeURIComponent(memberId)}`,
+    { method: "DELETE", creds },
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Bulk Findings Export (CWE-1236 Formula-Safe CSV & JSON)
+// ---------------------------------------------------------------------------
+
+export async function exportDomainFindings(
+  creds: WorkspaceCredentials,
+  domainId: string,
+  format: FindingExportFormat,
+  filters: {
+    severity?: FindingSeverity | "";
+    status?: FindingStatus | "";
+  } = {},
+): Promise<{ blob: Blob; filename: string }> {
+  const orgId = encodeURIComponent(creds.organizationId.trim());
+  const params = new URLSearchParams({ format });
+  if (filters.severity) {
+    params.set("severity", filters.severity);
+  }
+  if (filters.status) {
+    params.set("status", filters.status);
+  }
+
+  const headers: Record<string, string> = {
+    Accept: format === "csv" ? "text/csv" : "application/json",
+    ...buildAuthHeaders(creds),
+  };
+
+  let response: Response;
+  try {
+    response = await fetch(
+      `${API_BASE_URL}/api/v1/orgs/${orgId}/domains/${encodeURIComponent(domainId)}/findings/export?${params.toString()}`,
+      {
+        method: "GET",
+        headers,
+        cache: "no-store",
+      },
+    );
+  } catch (err) {
+    const message =
+      err instanceof Error
+        ? err.message
+        : "Network error while exporting findings.";
+    throw new ApiError(0, {
+      type: "urn:secscan:error:network",
+      title: "Findings Export Failed",
+      status: 0,
+      detail: message,
+      request_id: null,
+    });
+  }
+
+  if (!response.ok) {
+    throw await parseApiError(response);
+  }
+
+  const disposition = response.headers.get("Content-Disposition") || "";
+  const match = /filename="([^"]+)"/.exec(disposition);
+  const filename = match?.[1] || `secscan-findings-${domainId}.${format}`;
+  const blob = await response.blob();
+  return { blob, filename };
 }

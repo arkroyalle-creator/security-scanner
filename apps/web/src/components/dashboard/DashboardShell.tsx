@@ -9,6 +9,7 @@ import {
   Layers,
   ScrollText,
   ShieldAlert,
+  Users,
 } from "lucide-react";
 
 import { ErrorBanner } from "@/components/ErrorBanner";
@@ -20,6 +21,7 @@ import { DomainsTab } from "@/components/dashboard/DomainsTab";
 import { FindingsTab } from "@/components/dashboard/FindingsTab";
 import { NotificationsTab } from "@/components/dashboard/NotificationsTab";
 import { ScansTab } from "@/components/dashboard/ScansTab";
+import { TeamTab } from "@/components/dashboard/TeamTab";
 import { WorkspaceBar } from "@/components/dashboard/WorkspaceBar";
 import {
   ApiError,
@@ -42,7 +44,8 @@ type DashboardTabId =
   | "findings"
   | "notifications"
   | "api_keys"
-  | "audit";
+  | "audit"
+  | "team";
 
 const SESSION_STORAGE_KEY = "secscan_workspace_session";
 
@@ -207,6 +210,7 @@ export function DashboardShell() {
     { id: "notifications", label: dict.dashboard.tabNotifications, icon: Bell },
     { id: "api_keys", label: dict.dashboard.tabApiKeys, icon: KeyRound },
     { id: "audit", label: dict.dashboard.tabAudit, icon: ScrollText },
+    { id: "team", label: dict.dashboard.tabTeam, icon: Users },
   ];
 
   return (
@@ -302,8 +306,10 @@ export function DashboardShell() {
         <NotificationsTab credentials={credentials} />
       ) : activeTab === "api_keys" ? (
         <ApiKeysTab credentials={credentials} />
-      ) : (
+      ) : activeTab === "audit" ? (
         <AuditTab credentials={credentials} />
+      ) : (
+        <TeamTab credentials={credentials} />
       )}
     </div>
   );

@@ -410,3 +410,22 @@ export interface AuditLogListResponse {
   next_cursor: string | null;
   distinct_actions: string[];
 }
+
+export type MemberRole = "owner" | "admin" | "member" | "viewer";
+
+export interface OrgMemberItem {
+  id: string;
+  organization_id: string;
+  user_id: string;
+  role: MemberRole;
+  created_at: string;
+}
+
+export interface OrgMemberListResponse {
+  items: OrgMemberItem[];
+  seats_used: number;
+  max_seats: number;
+  plan_tier: string;
+}
+
+export type FindingExportFormat = "csv" | "json";

@@ -7,6 +7,7 @@ from app.api.v1.assets import router as assets_router
 from app.api.v1.audit_logs import router as audit_logs_router
 from app.api.v1.domains import router as domains_router
 from app.api.v1.findings import router as findings_router
+from app.api.v1.members import router as members_router
 from app.api.v1.notification_channels import router as notification_channels_router
 from app.api.v1.orgs import router as orgs_router
 from app.api.v1.public_scans import router as public_scans_router
@@ -20,6 +21,7 @@ api_v1_router.include_router(assets_router)
 api_v1_router.include_router(audit_logs_router)
 api_v1_router.include_router(domains_router)
 api_v1_router.include_router(findings_router)
+api_v1_router.include_router(members_router)
 api_v1_router.include_router(notification_channels_router)
 api_v1_router.include_router(orgs_router)
 api_v1_router.include_router(public_scans_router)

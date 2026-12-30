@@ -40,6 +40,7 @@ export interface Dictionary {
     tabNotifications: string;
     tabApiKeys: string;
     tabAudit: string;
+    tabTeam: string;
     connectTitle: string;
     connectPrompt: string;
     reportLanguageLabel: string;
@@ -217,6 +218,44 @@ export interface Dictionary {
     falsePositive: string;
     acknowledged: string;
   };
+  findingsExport: {
+    exportCsv: string;
+    exportJson: string;
+    exporting: string;
+    exportError: string;
+  };
+  team: {
+    title: string;
+    subtitle: string;
+    seatsLabel: string;
+    planLabel: string;
+    refresh: string;
+    addTitle: string;
+    userIdLabel: string;
+    userIdPlaceholder: string;
+    roleLabel: string;
+    addButton: string;
+    addingButton: string;
+    seatLimitReached: string;
+    emptyTitle: string;
+    colUserId: string;
+    colRole: string;
+    colJoined: string;
+    colActions: string;
+    removeButton: string;
+    confirmRemoveButton: string;
+    cancelButton: string;
+    loadError: string;
+    addError: string;
+    updateError: string;
+    removeError: string;
+    roles: {
+      owner: string;
+      admin: string;
+      member: string;
+      viewer: string;
+    };
+  };
 }
 
 export const DICTIONARIES: Record<Locale, Dictionary> = {
@@ -269,6 +308,7 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
       tabNotifications: "Notifications",
       tabApiKeys: "API Keys",
       tabAudit: "Audit Log",
+      tabTeam: "Team",
       connectTitle: "Workspace Connection",
       connectPrompt:
         "Enter your Organization UUID and either a Supabase Bearer JWT or Local Dev X-User-ID above to load tenant data.",
@@ -458,6 +498,46 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
       falsePositive: "Marked False Positive",
       acknowledged: "Acknowledged",
     },
+    findingsExport: {
+      exportCsv: "Export CSV",
+      exportJson: "Export JSON",
+      exporting: "Exporting...",
+      exportError: "Failed to export findings.",
+    },
+    team: {
+      title: "Team Members & RBAC",
+      subtitle:
+        "Manage workspace seats, assign least-privilege RBAC roles, and enforce plan seat entitlements.",
+      seatsLabel: "Seats",
+      planLabel: "Plan",
+      refresh: "Refresh",
+      addTitle: "Add Organization Member",
+      userIdLabel: "User UUID",
+      userIdPlaceholder: "e.g. 550e8400-e29b-41d4-a716-446655440000",
+      roleLabel: "Role",
+      addButton: "Add Member",
+      addingButton: "Adding...",
+      seatLimitReached:
+        "Seat limit reached for your current plan tier. Upgrade your plan or remove a seat to add more members.",
+      emptyTitle: "No team members found.",
+      colUserId: "User ID",
+      colRole: "Role",
+      colJoined: "Joined",
+      colActions: "Actions",
+      removeButton: "Remove",
+      confirmRemoveButton: "Confirm Remove",
+      cancelButton: "Cancel",
+      loadError: "Failed to load team members.",
+      addError: "Failed to add team member.",
+      updateError: "Failed to update member role.",
+      removeError: "Failed to remove team member.",
+      roles: {
+        owner: "Owner",
+        admin: "Admin",
+        member: "Member",
+        viewer: "Viewer",
+      },
+    },
   },
   ckb: {
     dir: "rtl",
@@ -508,6 +588,7 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
       tabNotifications: "ئاگادارکردنەوەکان",
       tabApiKeys: "کلیلەکانی API",
       tabAudit: "تۆماری یاسایی",
+      tabTeam: "تیم",
       connectTitle: "پەیوەندی بە وۆرکسپەیس",
       connectPrompt:
         "تکایە ناسنامەی ڕێکخراو (Organization UUID) و تۆکنی JWT یان X-User-IDـی گەشەپێدان بنووسە بۆ هێنانی داتاکان.",
@@ -696,6 +777,46 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
       acceptedRisk: "مەترسی قبوڵکرا",
       falsePositive: "وەک هەڵە دیاریکرا",
       acknowledged: "پشتڕاستکرایەوە",
+    },
+    findingsExport: {
+      exportCsv: "هەناردەکردنی CSV",
+      exportJson: "هەناردەکردنی JSON",
+      exporting: "هەناردە دەکرێت...",
+      exportError: "هەناردەکردنی دۆزراوەکان سەرکەوتوو نەبوو.",
+    },
+    team: {
+      title: "ئەندامانی تیم و دەسەڵاتەکان (RBAC)",
+      subtitle:
+        "بەڕێوەبردنی کورسییەکانی تیم، دابەشکردنی دەسەڵات بە کەمترین ماف و چاودێریکردنی سنووری پلان.",
+      seatsLabel: "کورسییەکان",
+      planLabel: "پلان",
+      refresh: "نوێکردنەوە",
+      addTitle: "زیادکردنی ئەندامی نوێ",
+      userIdLabel: "ناسنامەی بەکارهێنەر (UUID)",
+      userIdPlaceholder: "نموونە: 550e8400-e29b-41d4-a716-446655440000",
+      roleLabel: "دەسەڵات",
+      addButton: "زیادکردنی ئەندام",
+      addingButton: "زیاد دەکرێت...",
+      seatLimitReached:
+        "سنووری کورسییەکانی پلانەکەت پڕبووە. پلانەکەت بەرز بکەرەوە یان ئەندامێک لاببە بۆ زیادکردنی ئەندامی نوێ.",
+      emptyTitle: "هیچ ئەندامێکی تیم نەدۆزرایەوە.",
+      colUserId: "ناسنامەی بەکارهێنەر",
+      colRole: "دەسەڵات",
+      colJoined: "بەرواری بەشداربوون",
+      colActions: "کردارەکان",
+      removeButton: "لابردن",
+      confirmRemoveButton: "دڵنیاکردنەوەی لابردن",
+      cancelButton: "پاشگەزبوونەوە",
+      loadError: "هێنانی ئەندامانی تیم سەرکەوتوو نەبوو.",
+      addError: "زیادکردنی ئەندام سەرکەوتوو نەبوو.",
+      updateError: "گۆڕینی دەسەڵاتی ئەندام سەرکەوتوو نەبوو.",
+      removeError: "لابردنی ئەندام سەرکەوتوو نەبوو.",
+      roles: {
+        owner: "خاوەن",
+        admin: "بەڕێوەبەر",
+        member: "ئەندام",
+        viewer: "بینەر",
+      },
     },
   },
 };

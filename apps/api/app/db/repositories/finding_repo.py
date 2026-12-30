@@ -3,12 +3,20 @@
 from datetime import UTC, datetime
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import case, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.guardrails.redactor import redact_text
 from app.models.finding import Finding
 from app.models.finding_event import FindingEvent
+
+_SEVERITY_ORDER = {
+    "critical": 0,
+    "high": 1,
+    "medium": 2,
+    "low": 3,
+    "info": 4,
+}
 
 
 async def list_findings_for_domain(
@@ -33,6 +41,33 @@ async def list_findings_for_domain(
     if cursor is not None:
         stmt = stmt.where(Finding.last_seen_at < cursor)
     stmt = stmt.order_by(Finding.last_seen_at.desc(), Finding.id.desc()).limit(limit)
+    return list((await session.execute(stmt)).scalars().all())
+
+
+async def list_findings_for_export(
+    session: AsyncSession,
+    organization_id: UUID,
+    domain_id: UUID,
+    *,
+    severity: str | None = None,
+    status: str | None = None,
+    limit: int = 2000,
+) -> list[Finding]:
+    """List bounded findings for bulk export ordered by severity priority then last_seen_at DESC."""
+    severity_rank = case(_SEVERITY_ORDER, value=Finding.severity, else_=5)
+    stmt = select(Finding).where(
+        Finding.organization_id == organization_id,
+        Finding.domain_id == domain_id,
+    )
+    if severity is not None:
+        stmt = stmt.where(Finding.severity == severity)
+    if status is not None:
+        stmt = stmt.where(Finding.status == status)
+    stmt = stmt.order_by(
+        severity_rank.asc(),
+        Finding.last_seen_at.desc(),
+        Finding.id.desc(),
+    ).limit(limit)
     return list((await session.execute(stmt)).scalars().all())
 
 
