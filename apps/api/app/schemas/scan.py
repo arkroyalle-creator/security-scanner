@@ -88,3 +88,45 @@ class ScanFindingsResponse(BaseModel):
     scan_id: UUID
     items: list[FindingResponse]
     limit: int
+
+
+class ScanDiffFindingItem(BaseModel):
+    """Compact finding entry rendered in scan-to-scan diff comparisons."""
+
+    finding_id: UUID
+    title: str
+    severity: str
+    status: str
+    plugin_name: str
+    target_url: str
+    cwe_id: str | None = None
+    cvss_score: float | None = None
+
+
+class ScanDiffSummary(BaseModel):
+    """Aggregate lifecycle change counts between consecutive completed scans."""
+
+    new_count: int
+    reopened_count: int
+    resolved_count: int
+    persistent_count: int
+
+
+class ScanDiffResponse(BaseModel):
+    """Scan-to-scan posture delta and categorized finding changes."""
+
+    scan_id: UUID
+    domain_id: UUID
+    domain_name: str
+    completed_at: datetime | None
+    previous_scan_id: UUID | None
+    previous_completed_at: datetime | None
+    current_score: int | None
+    previous_score: int | None
+    score_delta: int | None
+    is_baseline: bool
+    summary: ScanDiffSummary
+    new_findings: list[ScanDiffFindingItem]
+    reopened_findings: list[ScanDiffFindingItem]
+    resolved_findings: list[ScanDiffFindingItem]
+    persistent_findings: list[ScanDiffFindingItem]

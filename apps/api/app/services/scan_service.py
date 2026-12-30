@@ -20,11 +20,13 @@ from app.db.repositories import audit_repo, domain_repo, org_repo, scan_repo
 from app.db.session import get_db
 from app.models.finding import Finding
 from app.models.scan_job import ScanJob
+from app.schemas.scan import ScanDiffFindingItem, ScanDiffResponse, ScanDiffSummary
 from app.services.exceptions import (
     DomainNotFoundError,
     DomainNotVerifiedError,
     QuotaExceededError,
     ScanNotFoundError,
+    ScanStateConflictError,
 )
 
 logger = get_logger(__name__)
@@ -243,6 +245,119 @@ class ScanService:
             severity=severity,
             status=status,
             limit=limit,
+        )
+
+    @staticmethod
+    def _to_diff_finding_item(finding: Finding, domain_name: str) -> ScanDiffFindingItem:
+        target_url = (finding.normalized_target or "").strip()
+        if not target_url and isinstance(finding.evidence, dict):
+            for key in ("location", "url", "target"):
+                val = finding.evidence.get(key)
+                if isinstance(val, str) and val.strip():
+                    target_url = val.strip()
+                    break
+        if not target_url:
+            target_url = domain_name
+        return ScanDiffFindingItem(
+            finding_id=finding.id,
+            title=finding.title,
+            severity=finding.severity,
+            status=finding.status,
+            plugin_name=finding.plugin_id,
+            target_url=target_url,
+            cwe_id=finding.cwe_id,
+            cvss_score=float(finding.cvss_score) if finding.cvss_score is not None else None,
+        )
+
+    async def get_scan_diff(
+        self,
+        auth: AuthContext,
+        *,
+        scan_id: UUID,
+    ) -> ScanDiffResponse:
+        """Compute scan-to-scan finding lifecycle diff and score delta for a completed scan."""
+        job = await self.get_scan(auth, scan_id=scan_id)
+        if job.status != "completed":
+            raise ScanStateConflictError("Scan diff is only available for completed scans.")
+
+        domain = await domain_repo.get_by_id(self._session, auth.organization_id, job.domain_id)
+        domain_name = domain.hostname if domain is not None else str(job.domain_id)
+
+        previous_scan = await scan_repo.get_previous_completed_scan(
+            self._session,
+            auth.organization_id,
+            domain_id=job.domain_id,
+            current_scan=job,
+        )
+        diff_events = await scan_repo.list_diff_events_for_scan(
+            self._session,
+            auth.organization_id,
+            scan_id,
+        )
+
+        new_findings: list[ScanDiffFindingItem] = []
+        reopened_findings: list[ScanDiffFindingItem] = []
+        resolved_findings: list[ScanDiffFindingItem] = []
+        seen_new: set[UUID] = set()
+        seen_reopened: set[UUID] = set()
+        seen_resolved: set[UUID] = set()
+
+        for event_type, finding in diff_events:
+            item = self._to_diff_finding_item(finding, domain_name)
+            if event_type == "detected" and finding.id not in seen_new:
+                seen_new.add(finding.id)
+                new_findings.append(item)
+            elif event_type == "reopened" and finding.id not in seen_reopened:
+                seen_reopened.add(finding.id)
+                reopened_findings.append(item)
+            elif event_type == "resolved" and finding.id not in seen_resolved:
+                seen_resolved.add(finding.id)
+                resolved_findings.append(item)
+
+        exclude_ids = seen_new | seen_reopened | seen_resolved
+        persistent_rows, persistent_total = await scan_repo.list_persistent_open_findings_for_scan(
+            self._session,
+            auth.organization_id,
+            domain_id=job.domain_id,
+            scan_id=scan_id,
+            scan_completed_at=job.completed_at,
+            exclude_finding_ids=exclude_ids,
+            limit=50,
+        )
+        persistent_findings = [
+            self._to_diff_finding_item(finding, domain_name) for finding in persistent_rows
+        ]
+
+        previous_score = previous_scan.score if previous_scan is not None else None
+        score_delta = (
+            job.score - previous_score
+            if job.score is not None and previous_score is not None
+            else None
+        )
+
+        return ScanDiffResponse(
+            scan_id=job.id,
+            domain_id=job.domain_id,
+            domain_name=domain_name,
+            completed_at=job.completed_at,
+            previous_scan_id=previous_scan.id if previous_scan is not None else None,
+            previous_completed_at=(
+                previous_scan.completed_at if previous_scan is not None else None
+            ),
+            current_score=job.score,
+            previous_score=previous_score,
+            score_delta=score_delta,
+            is_baseline=previous_scan is None,
+            summary=ScanDiffSummary(
+                new_count=len(new_findings),
+                reopened_count=len(reopened_findings),
+                resolved_count=len(resolved_findings),
+                persistent_count=persistent_total,
+            ),
+            new_findings=new_findings,
+            reopened_findings=reopened_findings,
+            resolved_findings=resolved_findings,
+            persistent_findings=persistent_findings,
         )
 
 

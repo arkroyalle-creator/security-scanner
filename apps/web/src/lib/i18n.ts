@@ -62,10 +62,29 @@ export interface Dictionary {
     livePollingActive: string;
     downloadPdf: string;
     downloadSarif: string;
+    viewDiff: string;
     downloading: string;
     cancel: string;
     emptyTitle: string;
     emptySubtitle: string;
+    diff: {
+      title: string;
+      baselineBadge: string;
+      currentScan: string;
+      previousScan: string;
+      noChanges: string;
+      kpiNew: string;
+      kpiReopened: string;
+      kpiResolved: string;
+      kpiPersistent: string;
+      sectionNew: string;
+      sectionReopened: string;
+      sectionResolved: string;
+      showPersistentPrefix: string;
+      hidePersistentPrefix: string;
+      closeLabel: string;
+      ptsSuffix: string;
+    };
     phases: {
       pending: string;
       verifying_dns: string;
@@ -370,11 +389,31 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
       livePollingActive: "Live updates active",
       downloadPdf: "Download PDF",
       downloadSarif: "Download SARIF",
+      viewDiff: "View Diff",
       downloading: "Downloading...",
       cancel: "Cancel",
       emptyTitle: "No scans recorded yet.",
       emptySubtitle:
         "Verify a domain in the Domains tab and click Run Scan to queue a worker job.",
+      diff: {
+        title: "Scan-to-Scan Comparison",
+        baselineBadge: "Baseline Scan",
+        currentScan: "Current scan",
+        previousScan: "Previous scan",
+        noChanges:
+          "No security posture changes detected since the previous scan.",
+        kpiNew: "New",
+        kpiReopened: "Reopened",
+        kpiResolved: "Resolved",
+        kpiPersistent: "Persistent",
+        sectionNew: "New Findings",
+        sectionReopened: "Reopened Regressions",
+        sectionResolved: "Resolved Findings",
+        showPersistentPrefix: "Show Persistent Findings",
+        hidePersistentPrefix: "Hide Persistent Findings",
+        closeLabel: "Close diff drawer",
+        ptsSuffix: "pts",
+      },
       phases: {
         pending: "Pending",
         verifying_dns: "Verifying DNS TXT",
@@ -691,11 +730,31 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
       livePollingActive: "نوێبوونەوەی زیندوو چالاکە",
       downloadPdf: "داگرتنی PDF",
       downloadSarif: "داگرتنی SARIF",
+      viewDiff: "بینینی گۆڕانکاری",
       downloading: "دادەگیرێت...",
       cancel: "هەڵوەشاندنەوە",
       emptyTitle: "هێشتا هیچ پشکنینێک تۆمار نەکراوە.",
       emptySubtitle:
         "لە بەشی دۆمەینەکاندا دۆمەینێک پشتڕاست بکەرەوە و کلیک لە دەستپێکردنی پشکنین بکە.",
+      diff: {
+        title: "بەراوردکردنی پشکنینەکان",
+        baselineBadge: "پشکنینی بنەڕەتی",
+        currentScan: "پشکنینی ئێستا",
+        previousScan: "پشکنینی پێشوو",
+        noChanges:
+          "هیچ گۆڕانکارییەک لە دۆخی ئاسایشدا لە پشکنینی پێشووەوە نەدۆزرایەوە.",
+        kpiNew: "نوێ",
+        kpiReopened: "دووبارە کراوەتەوە",
+        kpiResolved: "چاککراوە",
+        kpiPersistent: "بەردەوام",
+        sectionNew: "دۆزراوە نوێیەکان",
+        sectionReopened: "گەڕانەوەی کێشەکان",
+        sectionResolved: "دۆزراوە چاککراوەکان",
+        showPersistentPrefix: "پیشاندانی دۆزراوە بەردەوامەکان",
+        hidePersistentPrefix: "شاردنەوەی دۆزراوە بەردەوامەکان",
+        closeLabel: "داخستنی پەنجەرەی بەراورد",
+        ptsSuffix: "خاڵ",
+      },
       phases: {
         pending: "چاوەڕوانە",
         verifying_dns: "پشتڕاستکردنەوەی DNS TXT",

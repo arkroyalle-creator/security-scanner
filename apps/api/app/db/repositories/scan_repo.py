@@ -3,15 +3,18 @@
 from datetime import UTC, datetime
 from uuid import UUID
 
-from sqlalchemy import case, func, or_, select
+from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.asset import Asset
 from app.models.finding import Finding
+from app.models.finding_event import FindingEvent
 from app.models.scan_job import ScanJob
 from app.services.exceptions import ScanStateConflictError
 
 _ACTIVE_SCAN_STATUSES = ("queued", "running")
+_DIFF_EVENT_TYPES = ("detected", "reopened", "resolved")
+_PERSISTENT_OPEN_STATUSES = ("open", "acknowledged", "accepted_risk")
 _SEVERITY_ORDER = {
     "critical": 0,
     "high": 1,
@@ -184,3 +187,126 @@ async def list_assets_for_domain(
         .limit(limit)
     )
     return list((await session.execute(stmt)).scalars().all())
+
+
+async def get_previous_completed_scan(
+    session: AsyncSession,
+    organization_id: UUID,
+    *,
+    domain_id: UUID,
+    current_scan: ScanJob,
+) -> ScanJob | None:
+    """Return the immediately preceding completed scan for the same domain and org."""
+    stmt = select(ScanJob).where(
+        ScanJob.organization_id == organization_id,
+        ScanJob.domain_id == domain_id,
+        ScanJob.id != current_scan.id,
+        ScanJob.status == "completed",
+    )
+    if current_scan.completed_at is not None:
+        stmt = stmt.where(
+            or_(
+                ScanJob.completed_at < current_scan.completed_at,
+                and_(
+                    ScanJob.completed_at == current_scan.completed_at,
+                    ScanJob.created_at < current_scan.created_at,
+                ),
+                and_(
+                    ScanJob.completed_at.is_(None),
+                    ScanJob.created_at < current_scan.created_at,
+                ),
+            )
+        )
+    else:
+        stmt = stmt.where(ScanJob.created_at < current_scan.created_at)
+
+    stmt = stmt.order_by(
+        ScanJob.completed_at.desc().nullslast(),
+        ScanJob.created_at.desc(),
+        ScanJob.id.desc(),
+    ).limit(1)
+    return (await session.execute(stmt)).scalar_one_or_none()
+
+
+async def list_diff_events_for_scan(
+    session: AsyncSession,
+    organization_id: UUID,
+    scan_id: UUID,
+) -> list[tuple[str, Finding]]:
+    """Return (event_type, Finding) pairs for detected/reopened/resolved events on scan_id."""
+    severity_rank = case(_SEVERITY_ORDER, value=Finding.severity, else_=5)
+    stmt = (
+        select(FindingEvent.event_type, Finding)
+        .join(Finding, FindingEvent.finding_id == Finding.id)
+        .where(
+            FindingEvent.organization_id == organization_id,
+            Finding.organization_id == organization_id,
+            FindingEvent.scan_job_id == scan_id,
+            FindingEvent.event_type.in_(_DIFF_EVENT_TYPES),
+        )
+        .order_by(
+            severity_rank.asc(),
+            Finding.title.asc(),
+            FindingEvent.created_at.asc(),
+        )
+    )
+    rows = (await session.execute(stmt)).all()
+    return [(str(event_type), finding) for event_type, finding in rows]
+
+
+async def list_persistent_open_findings_for_scan(
+    session: AsyncSession,
+    organization_id: UUID,
+    *,
+    domain_id: UUID,
+    scan_id: UUID,
+    scan_completed_at: datetime | None,
+    exclude_finding_ids: set[UUID],
+    limit: int = 50,
+) -> tuple[list[Finding], int]:
+    """Return (capped persistent findings, exact persistent count) open prior to and on scan_id."""
+    open_conditions = [
+        and_(
+            Finding.last_scan_id == scan_id,
+            Finding.status.in_(_PERSISTENT_OPEN_STATUSES),
+        ),
+    ]
+    if scan_completed_at is not None:
+        open_conditions.append(
+            and_(
+                Finding.status.in_(_PERSISTENT_OPEN_STATUSES),
+                Finding.first_seen_at <= scan_completed_at,
+            )
+        )
+        open_conditions.append(
+            and_(
+                Finding.status == "fixed",
+                Finding.resolved_at.is_not(None),
+                Finding.resolved_at > scan_completed_at,
+                Finding.first_seen_at < scan_completed_at,
+            )
+        )
+    else:
+        open_conditions.append(Finding.status.in_(_PERSISTENT_OPEN_STATUSES))
+
+    filters = [
+        Finding.organization_id == organization_id,
+        Finding.domain_id == domain_id,
+        or_(Finding.first_scan_id.is_(None), Finding.first_scan_id != scan_id),
+        or_(*open_conditions),
+    ]
+    if exclude_finding_ids:
+        filters.append(Finding.id.notin_(exclude_finding_ids))
+
+    total_stmt = select(func.count(Finding.id)).where(*filters)
+    total_count = int((await session.execute(total_stmt)).scalar_one())
+
+    severity_rank = case(_SEVERITY_ORDER, value=Finding.severity, else_=5)
+    rows_stmt = (
+        select(Finding)
+        .where(*filters)
+        .order_by(severity_rank.asc(), Finding.first_seen_at.desc(), Finding.id.desc())
+        .limit(limit)
+    )
+    items = list((await session.execute(rows_stmt)).scalars().all())
+    return (items, total_count)

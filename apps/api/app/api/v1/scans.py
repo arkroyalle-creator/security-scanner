@@ -12,6 +12,7 @@ from app.schemas.scan import (
     FindingResponse,
     FindingSeverity,
     FindingStatus,
+    ScanDiffResponse,
     ScanFindingsResponse,
     ScanJobResponse,
     ScanListResponse,
@@ -171,6 +172,23 @@ async def get_scan(
     """Retrieve a single tenant-scoped scan job."""
     job = await service.get_scan(auth, scan_id=scan_id)
     return ScanJobResponse.model_validate(job)
+
+
+@router.get(
+    "/scans/{scan_id}/diff",
+    response_model=ScanDiffResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def get_scan_diff(
+    scan_id: UUID,
+    auth: Annotated[
+        AuthContext,
+        Depends(require_org_role_or_api_key("viewer", "scans:read")),
+    ],
+    service: Annotated[ScanService, Depends(get_scan_service)],
+) -> ScanDiffResponse:
+    """Return scan-to-scan finding diff and score delta for a completed scan."""
+    return await service.get_scan_diff(auth, scan_id=scan_id)
 
 
 @router.post(

@@ -31,6 +31,8 @@ organizations_table = Table(
     metadata,
     Column("id", PG_UUID(as_uuid=True), primary_key=True),
     Column("name", Text, nullable=False),
+    Column("plan_tier", Text, nullable=False),
+    Column("max_scans_per_month", Integer, nullable=False),
     Column("report_language", Text, nullable=False),
     Column("max_subdomains_per_domain", Integer, nullable=False),
     Column("purge_requested_at", DateTime(timezone=True), nullable=True),

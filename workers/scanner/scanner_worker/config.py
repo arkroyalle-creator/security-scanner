@@ -29,6 +29,7 @@ class WorkerSettingsConfig(BaseSettings):
     mock_target_port: int = Field(default=8080, ge=1, le=65535)
     worker_max_jobs: int = Field(default=4, ge=1, le=64)
     worker_job_timeout_seconds: int = Field(default=120, ge=10, le=600)
+    max_queue_depth: int = Field(default=1000, ge=1)
 
     # AI Triage Engine configuration
     ai_provider: Literal["ollama", "gemini", "fallback"] = "fallback"

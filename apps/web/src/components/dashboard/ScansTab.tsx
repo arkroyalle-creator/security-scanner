@@ -2,17 +2,26 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  AlertTriangle,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Download,
   FileCode2,
   FileText,
+  GitCompareArrows,
   Loader2,
   Radio,
   RefreshCw,
+  RotateCcw,
+  ShieldCheck,
   StopCircle,
+  X,
 } from "lucide-react";
 
 import { ErrorBanner } from "@/components/ErrorBanner";
 import { useLanguage } from "@/components/LanguageProvider";
+import { SeverityBadge } from "@/components/SeverityBadge";
 import { StatusBadge } from "@/components/StatusBadge";
 import { ScoreTrendChart } from "@/components/dashboard/ScoreTrendChart";
 import {
@@ -20,10 +29,13 @@ import {
   cancelScan,
   downloadScanReportPdf,
   downloadScanSarif,
+  getScanDiff,
   listScans,
 } from "@/lib/api-client";
 import type {
   DomainRecord,
+  ScanDiffFindingItem,
+  ScanDiffResponse,
   ScanJobRecord,
   WorkspaceCredentials,
 } from "@/lib/types";
@@ -73,6 +85,13 @@ export function ScansTab({
   const [error, setError] = useState<ApiError | Error | null>(null);
   const [completedTick, setCompletedTick] = useState(0);
   const prevStatusesRef = useRef<Map<string, string>>(new Map());
+
+  // Scan-to-Scan Visual Diff Drawer state
+  const [diffOpen, setDiffOpen] = useState(false);
+  const [diffLoading, setDiffLoading] = useState(false);
+  const [diffData, setDiffData] = useState<ScanDiffResponse | null>(null);
+  const [diffError, setDiffError] = useState<ApiError | Error | null>(null);
+  const [showPersistent, setShowPersistent] = useState(false);
 
   const domainById = new Map(domains.map((d) => [d.id, d.hostname]));
   const trendDomainId = domainFilter || domains[0]?.id || "";
@@ -135,6 +154,41 @@ export function ScansTab({
       window.clearInterval(timer);
     };
   }, [hasActiveScans, fetchScans]);
+
+  useEffect(() => {
+    if (!diffOpen) return;
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        setDiffOpen(false);
+      }
+    }
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [diffOpen]);
+
+  async function handleOpenDiff(scanId: string) {
+    setDiffOpen(true);
+    setDiffLoading(true);
+    setDiffError(null);
+    setDiffData(null);
+    setShowPersistent(false);
+    try {
+      const result = await getScanDiff(
+        credentials.organizationId,
+        scanId,
+        credentials,
+      );
+      setDiffData(result);
+    } catch (err) {
+      setDiffError(
+        err instanceof Error ? err : new Error("Failed to load scan diff."),
+      );
+    } finally {
+      setDiffLoading(false);
+    }
+  }
 
   async function handleCancel(scanId: string) {
     setBusyAction(`cancel:${scanId}`);
@@ -412,6 +466,17 @@ export function ScansTab({
                             <span>{dict.scans.cancel}</span>
                           </button>
                         )}
+                        {canDownloadSarif && (
+                          <button
+                            type="button"
+                            disabled={rowBusy}
+                            onClick={() => void handleOpenDiff(scan.id)}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-500/40 bg-indigo-500/15 px-3 py-1.5 text-xs font-semibold text-indigo-200 transition-colors hover:bg-indigo-500/25 disabled:opacity-50"
+                          >
+                            <GitCompareArrows className="h-3.5 w-3.5" />
+                            <span>{dict.scans.viewDiff}</span>
+                          </button>
+                        )}
                         {canDownloadPdf && (
                           <button
                             type="button"
@@ -459,6 +524,337 @@ export function ScansTab({
           </table>
         </div>
       )}
+
+      {/* Scan-to-Scan Visual Diff Slide-Over Drawer */}
+      {diffOpen && (
+        <div
+          className="fixed inset-0 z-50 flex justify-end bg-black/70 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-label={dict.scans.diff.title}
+          onClick={() => setDiffOpen(false)}
+        >
+          <div
+            className="flex h-full w-full max-w-2xl flex-col border-s border-slate-800 bg-[#0B1120] shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Header */}
+            <div className="flex items-start justify-between gap-3 border-b border-slate-800 px-6 py-4">
+              <div className="min-w-0 space-y-1.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <GitCompareArrows className="h-4 w-4 text-indigo-400" />
+                  <h3 className="text-base font-bold text-slate-100">
+                    {dict.scans.diff.title}
+                  </h3>
+                  {diffData?.is_baseline && (
+                    <span className="rounded-full border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-cyan-200">
+                      {dict.scans.diff.baselineBadge}
+                    </span>
+                  )}
+                </div>
+
+                {diffData && (
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-400">
+                    <span
+                      dir="ltr"
+                      className="font-mono font-semibold text-slate-200"
+                    >
+                      {diffData.domain_name}
+                    </span>
+                    {diffData.completed_at && (
+                      <span dir="ltr" className="font-mono text-[11px]">
+                        {dict.scans.diff.currentScan}:{" "}
+                        {new Date(diffData.completed_at).toLocaleString()}
+                      </span>
+                    )}
+                    {diffData.previous_completed_at && (
+                      <span dir="ltr" className="font-mono text-[11px] text-slate-500">
+                        vs {dict.scans.diff.previousScan}:{" "}
+                        {new Date(diffData.previous_completed_at).toLocaleString()}
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2">
+                {diffData && diffData.score_delta !== null ? (
+                  <span
+                    dir="ltr"
+                    className={`rounded-full border px-3 py-1 font-mono text-xs font-bold ${
+                      diffData.score_delta > 0
+                        ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
+                        : diffData.score_delta < 0
+                          ? "border-rose-500/40 bg-rose-500/15 text-rose-300"
+                          : "border-slate-700 bg-slate-900 text-slate-300"
+                    }`}
+                  >
+                    {diffData.score_delta > 0
+                      ? `+${diffData.score_delta}`
+                      : diffData.score_delta}{" "}
+                    {dict.scans.diff.ptsSuffix}
+                  </span>
+                ) : diffData && diffData.current_score !== null ? (
+                  <span
+                    dir="ltr"
+                    className="rounded-full border border-slate-700 bg-slate-900 px-3 py-1 font-mono text-xs font-bold text-slate-200"
+                  >
+                    {diffData.current_score}/100
+                  </span>
+                ) : null}
+
+                <button
+                  type="button"
+                  onClick={() => setDiffOpen(false)}
+                  aria-label={dict.scans.diff.closeLabel}
+                  className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+            </div>
+
+            {/* Body */}
+            <div className="flex-1 space-y-5 overflow-y-auto px-6 py-5">
+              {diffLoading ? (
+                <div className="flex items-center justify-center py-20">
+                  <Loader2 className="h-6 w-6 animate-spin text-indigo-400" />
+                </div>
+              ) : diffError ? (
+                <ErrorBanner
+                  error={diffError}
+                  onDismiss={() => setDiffError(null)}
+                />
+              ) : diffData ? (
+                <>
+                  {/* 4 KPI Metric Tiles */}
+                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                    <div className="rounded-xl border border-rose-500/30 bg-rose-950/20 p-3">
+                      <p className="text-[11px] font-medium uppercase tracking-wider text-rose-300">
+                        {dict.scans.diff.kpiNew}
+                      </p>
+                      <p
+                        dir="ltr"
+                        className="mt-1 font-mono text-2xl font-bold text-rose-200"
+                      >
+                        {diffData.summary.new_count}
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-amber-500/30 bg-amber-950/20 p-3">
+                      <p className="text-[11px] font-medium uppercase tracking-wider text-amber-300">
+                        {dict.scans.diff.kpiReopened}
+                      </p>
+                      <p
+                        dir="ltr"
+                        className="mt-1 font-mono text-2xl font-bold text-amber-200"
+                      >
+                        {diffData.summary.reopened_count}
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-emerald-500/30 bg-emerald-950/20 p-3">
+                      <p className="text-[11px] font-medium uppercase tracking-wider text-emerald-300">
+                        {dict.scans.diff.kpiResolved}
+                      </p>
+                      <p
+                        dir="ltr"
+                        className="mt-1 font-mono text-2xl font-bold text-emerald-200"
+                      >
+                        {diffData.summary.resolved_count}
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-slate-700 bg-slate-900/70 p-3">
+                      <p className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
+                        {dict.scans.diff.kpiPersistent}
+                      </p>
+                      <p
+                        dir="ltr"
+                        className="mt-1 font-mono text-2xl font-bold text-slate-200"
+                      >
+                        {diffData.summary.persistent_count}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* No-Change Callout */}
+                  {diffData.summary.new_count === 0 &&
+                    diffData.summary.reopened_count === 0 &&
+                    diffData.summary.resolved_count === 0 && (
+                      <div className="flex items-center gap-3 rounded-xl border border-emerald-500/25 bg-emerald-950/15 p-4 text-xs text-emerald-200">
+                        <ShieldCheck className="h-5 w-5 shrink-0 text-emerald-400" />
+                        <span>{dict.scans.diff.noChanges}</span>
+                      </div>
+                    )}
+
+                  {/* New Findings */}
+                  {diffData.new_findings.length > 0 && (
+                    <DiffFindingSection
+                      title={`${dict.scans.diff.sectionNew} (${diffData.summary.new_count})`}
+                      items={diffData.new_findings}
+                      accent="rose"
+                    />
+                  )}
+
+                  {/* Reopened Regressions */}
+                  {diffData.reopened_findings.length > 0 && (
+                    <DiffFindingSection
+                      title={`${dict.scans.diff.sectionReopened} (${diffData.summary.reopened_count})`}
+                      items={diffData.reopened_findings}
+                      accent="amber"
+                    />
+                  )}
+
+                  {/* Resolved Findings */}
+                  {diffData.resolved_findings.length > 0 && (
+                    <DiffFindingSection
+                      title={`${dict.scans.diff.sectionResolved} (${diffData.summary.resolved_count})`}
+                      items={diffData.resolved_findings}
+                      accent="emerald"
+                    />
+                  )}
+
+                  {/* Persistent Open Findings (collapsed by default) */}
+                  {diffData.summary.persistent_count > 0 && (
+                    <section className="rounded-xl border border-slate-800 bg-slate-950/60">
+                      <button
+                        type="button"
+                        onClick={() => setShowPersistent((prev) => !prev)}
+                        aria-expanded={showPersistent}
+                        className="flex w-full items-center justify-between px-4 py-3 text-xs font-semibold text-slate-300 transition-colors hover:text-slate-100"
+                      >
+                        <span className="inline-flex items-center gap-2">
+                          {showPersistent ? (
+                            <ChevronDown className="h-4 w-4 text-slate-400" />
+                          ) : (
+                            <ChevronRight className="h-4 w-4 text-slate-400" />
+                          )}
+                          <span>
+                            {showPersistent
+                              ? `${dict.scans.diff.hidePersistentPrefix} (${diffData.summary.persistent_count})`
+                              : `${dict.scans.diff.showPersistentPrefix} (${diffData.summary.persistent_count})`}
+                          </span>
+                        </span>
+                      </button>
+
+                      {showPersistent && (
+                        <div className="space-y-2 border-t border-slate-800 p-3">
+                          {diffData.persistent_findings.map((item) => (
+                            <DiffFindingRow
+                              key={item.finding_id}
+                              item={item}
+                              accent="slate"
+                            />
+                          ))}
+                        </div>
+                      )}
+                    </section>
+                  )}
+                </>
+              ) : null}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function DiffFindingSection({
+  title,
+  items,
+  accent,
+}: {
+  title: string;
+  items: ScanDiffFindingItem[];
+  accent: "rose" | "amber" | "emerald";
+}) {
+  const styles = {
+    rose: {
+      border: "border-rose-500/30 bg-rose-950/10",
+      header: "text-rose-200",
+      icon: <AlertTriangle className="h-4 w-4 text-rose-400" />,
+    },
+    amber: {
+      border: "border-amber-500/30 bg-amber-950/10",
+      header: "text-amber-200",
+      icon: <RotateCcw className="h-4 w-4 text-amber-400" />,
+    },
+    emerald: {
+      border: "border-emerald-500/30 bg-emerald-950/10",
+      header: "text-emerald-200",
+      icon: <CheckCircle2 className="h-4 w-4 text-emerald-400" />,
+    },
+  }[accent];
+
+  return (
+    <section className={`rounded-xl border p-4 ${styles.border}`}>
+      <h4
+        className={`flex items-center gap-2 text-xs font-semibold uppercase tracking-wider ${styles.header}`}
+      >
+        {styles.icon}
+        <span>{title}</span>
+      </h4>
+      <div className="mt-3 space-y-2">
+        {items.map((item) => (
+          <DiffFindingRow
+            key={item.finding_id}
+            item={item}
+            accent={accent}
+          />
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function DiffFindingRow({
+  item,
+  accent,
+}: {
+  item: ScanDiffFindingItem;
+  accent: "rose" | "amber" | "emerald" | "slate";
+}) {
+  return (
+    <div className="rounded-lg border border-slate-800/80 bg-[#0B1120]/90 p-3 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <SeverityBadge severity={item.severity} />
+          <span
+            dir="ltr"
+            className="rounded bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] text-slate-400"
+          >
+            {item.plugin_name}
+          </span>
+          {item.cwe_id && (
+            <span
+              dir="ltr"
+              className="rounded bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] text-cyan-300"
+            >
+              {item.cwe_id}
+            </span>
+          )}
+          {item.cvss_score !== null && (
+            <span
+              dir="ltr"
+              className="rounded bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] text-slate-300"
+            >
+              CVSS {item.cvss_score.toFixed(1)}
+            </span>
+          )}
+        </div>
+        {accent === "emerald" && (
+          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-400">
+            <CheckCircle2 className="h-3.5 w-3.5" />
+            <span>Fixed</span>
+          </span>
+        )}
+      </div>
+      <p className="mt-1.5 font-semibold text-slate-100">{item.title}</p>
+      <p
+        dir="ltr"
+        className="mt-1 truncate font-mono text-[11px] text-slate-400"
+      >
+        {item.target_url}
+      </p>
     </div>
   );
 }

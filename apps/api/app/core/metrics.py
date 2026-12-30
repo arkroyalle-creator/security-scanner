@@ -26,6 +26,7 @@ KEY_AI_TRIAGE = "metrics:worker:ai_triage_total"
 KEY_AI_HALLUCINATION_REJECTIONS = "metrics:worker:ai_hallucination_rejections_total"
 KEY_PDF_FETCH_ATTEMPTS = "metrics:worker:pdf_render_fetch_attempts_total"
 KEY_WORKER_HEARTBEATS = "metrics:worker:heartbeats"
+KEY_SCHEDULED_SCANS_DISPATCHED = "secscan:metrics:scheduled_scans_dispatched_total"
 
 _ALLOWED_PHASES = frozenset({
     "verifying_dns",
@@ -277,6 +278,7 @@ class PrometheusMetricsRegistry:
         ai_triage_counts = await _safe_hgetall(redis_client, KEY_AI_TRIAGE)
         hallucination_counts = await _safe_hgetall(redis_client, KEY_AI_HALLUCINATION_REJECTIONS)
         pdf_fetch_attempts = await _safe_get_int(redis_client, KEY_PDF_FETCH_ATTEMPTS)
+        scheduled_dispatched = await _safe_get_int(redis_client, KEY_SCHEDULED_SCANS_DISPATCHED)
         fast_depth = await _safe_queue_depth(redis_client, "queue:fast")
         deep_depth = await _safe_queue_depth(redis_client, "queue:deep")
         active_heartbeats = await _safe_active_heartbeats(redis_client)
@@ -376,6 +378,13 @@ class PrometheusMetricsRegistry:
         )
         lines.append("# TYPE secscan_worker_active_heartbeats gauge")
         lines.append(f"secscan_worker_active_heartbeats {active_heartbeats}")
+
+        lines.append(
+            "# HELP secscan_scheduled_scans_dispatched_total Total scheduled scans dispatched "
+            "by the continuous scheduler loop."
+        )
+        lines.append("# TYPE secscan_scheduled_scans_dispatched_total counter")
+        lines.append(f"secscan_scheduled_scans_dispatched_total {scheduled_dispatched}")
 
         return "\n".join(lines) + "\n"
 

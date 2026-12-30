@@ -719,7 +719,7 @@ def test_worker_settings_registers_purge_function_and_cron_schedules() -> None:
     assert "run_org_purge_job" in fn_names
     assert len(WorkerSettings.cron_jobs) == 2
     cron_coro_names = [job.coroutine.__name__ for job in WorkerSettings.cron_jobs]
-    assert set(cron_coro_names) == {"reap_stale_scan_jobs", "enqueue_due_scans"}
+    assert set(cron_coro_names) == {"reap_stale_scan_jobs", "dispatch_due_scheduled_scans"}
 
 
 def test_domain_lock_key_format_and_none_redis_fallback() -> None:

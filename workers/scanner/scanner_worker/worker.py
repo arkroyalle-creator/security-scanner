@@ -62,7 +62,6 @@ from scanner_worker.guardrails import (
 from scanner_worker.logging import configure_logging, get_logger
 from scanner_worker.maintenance import (
     acquire_domain_lock,
-    enqueue_due_scans,
     reap_stale_scan_jobs,
     release_domain_lock,
     run_org_purge_job,
@@ -80,6 +79,7 @@ from scanner_worker.reporting import (
     ReportStorageProtocol,
     build_executive_pdf,
 )
+from scanner_worker.scheduler import dispatch_due_scheduled_scans
 from scanner_worker.scorer import compute_score_and_summary
 
 logger = get_logger(__name__)
@@ -1254,7 +1254,7 @@ class WorkerSettings:
     functions: ClassVar[list[Any]] = [run_scan_job, run_org_purge_job]
     cron_jobs: ClassVar[list[Any]] = [
         cron(reap_stale_scan_jobs, minute=set(range(0, 60, 2))),
-        cron(enqueue_due_scans, minute=set(range(0, 60, 5))),
+        cron(dispatch_due_scheduled_scans, minute=set(range(0, 60, 5))),
     ]
     queue_name = "queue:fast"
     redis_settings = RedisSettings.from_dsn(str(_BOOT_SETTINGS.redis_url))

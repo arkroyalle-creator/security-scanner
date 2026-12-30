@@ -139,6 +139,42 @@ export interface ScanListResponse {
   limit: number;
 }
 
+export interface ScanDiffFindingItem {
+  finding_id: string;
+  title: string;
+  severity: FindingSeverity | string;
+  status: FindingStatus | string;
+  plugin_name: string;
+  target_url: string;
+  cwe_id: string | null;
+  cvss_score: number | null;
+}
+
+export interface ScanDiffSummary {
+  new_count: number;
+  reopened_count: number;
+  resolved_count: number;
+  persistent_count: number;
+}
+
+export interface ScanDiffResponse {
+  scan_id: string;
+  domain_id: string;
+  domain_name: string;
+  completed_at: string | null;
+  previous_scan_id: string | null;
+  previous_completed_at: string | null;
+  current_score: number | null;
+  previous_score: number | null;
+  score_delta: number | null;
+  is_baseline: boolean;
+  summary: ScanDiffSummary;
+  new_findings: ScanDiffFindingItem[];
+  reopened_findings: ScanDiffFindingItem[];
+  resolved_findings: ScanDiffFindingItem[];
+  persistent_findings: ScanDiffFindingItem[];
+}
+
 export type FindingSeverity = "critical" | "high" | "medium" | "low" | "info";
 export type FindingStatus =
   | "open"

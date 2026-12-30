@@ -28,6 +28,7 @@ import type {
   PublicInstantCheckResponse,
   ReportLanguage,
   ScanCadence,
+  ScanDiffResponse,
   ScanJobRecord,
   ScanListResponse,
   ScanReportMeta,
@@ -305,6 +306,18 @@ export async function cancelScan(
   return requestJson<ScanJobRecord>(
     `/api/v1/orgs/${orgId}/scans/${encodeURIComponent(scanId)}/cancel`,
     { method: "POST", creds },
+  );
+}
+
+export async function getScanDiff(
+  orgId: string,
+  scanId: string,
+  creds: WorkspaceCredentials,
+): Promise<ScanDiffResponse> {
+  const cleanOrgId = encodeURIComponent(orgId.trim());
+  return requestJson<ScanDiffResponse>(
+    `/api/v1/orgs/${cleanOrgId}/scans/${encodeURIComponent(scanId)}/diff`,
+    { creds },
   );
 }
 
