@@ -91,21 +91,34 @@ def _merge_discovered_assets(
     discovered_hosts: Sequence[str],
     root_hostname: str,
     tech_stack_map: Mapping[str, Sequence[str]],
+    tls_metadata_map: Mapping[str, tuple[str | None, datetime | None]] | None = None,
 ) -> list[DiscoveredAsset]:
-    """Merge duplicate (asset_type, value) assets and attach fingerprinted tech_stack tags."""
+    """Merge duplicate assets and attach fingerprinted tech_stack and TLS metadata."""
     merged: dict[tuple[str, str], DiscoveredAsset] = {}
     root_norm = root_hostname.strip().lower()
+    tls_map = tls_metadata_map or {}
 
     for asset in assets:
         key = (asset.asset_type, asset.value.lower())
         parsed_host = (urlsplit(asset.value).hostname or asset.value).strip().lower()
         extra_tags = tech_stack_map.get(parsed_host) or tech_stack_map.get(root_norm) or ()
+        tls_meta = tls_map.get(parsed_host) or (
+            tls_map.get(root_norm) if parsed_host == root_norm else None
+        )
+        tls_issuer = asset.tls_issuer or (tls_meta[0] if tls_meta is not None else None)
+        tls_expires = asset.tls_expires_at or (tls_meta[1] if tls_meta is not None else None)
 
         if key not in merged:
             combined_tags = tuple(
                 sorted({t for t in (*asset.tech_stack, *extra_tags) if t})[:10]
             )
-            merged[key] = asset.model_copy(update={"tech_stack": combined_tags})
+            merged[key] = asset.model_copy(
+                update={
+                    "tech_stack": combined_tags,
+                    "tls_issuer": tls_issuer,
+                    "tls_expires_at": tls_expires,
+                }
+            )
         else:
             prev = merged[key]
             combined_ips = tuple(sorted({*prev.ip_addresses, *asset.ip_addresses}))
@@ -118,6 +131,8 @@ def _merge_discovered_assets(
                     "ip_addresses": combined_ips,
                     "ports": combined_ports,
                     "tech_stack": combined_tags,
+                    "tls_issuer": tls_issuer or prev.tls_issuer,
+                    "tls_expires_at": tls_expires or prev.tls_expires_at,
                 }
             )
 
@@ -127,12 +142,15 @@ def _merge_discovered_assets(
         if not clean_host or clean_host == root_norm:
             continue
         sub_key = ("subdomain", clean_host)
+        tls_meta = tls_map.get(clean_host)
         if sub_key not in merged:
             sub_tags = tuple(sorted({t for t in tech_stack_map.get(clean_host, ()) if t})[:10])
             merged[sub_key] = DiscoveredAsset(
                 asset_type="subdomain",
                 value=clean_host,
                 tech_stack=sub_tags,
+                tls_issuer=tls_meta[0] if tls_meta is not None else None,
+                tls_expires_at=tls_meta[1] if tls_meta is not None else None,
             )
 
     return list(merged.values())
@@ -804,6 +822,7 @@ async def run_scan_job(
             discovered_hosts=plugin_ctx.discovered_hosts,
             root_hostname=hostname,
             tech_stack_map=plugin_ctx.tech_stack_map,
+            tls_metadata_map=plugin_ctx.tls_metadata_map,
         )
 
         # 6. Refresh heartbeat, persist diffs, and commit discovered assets + findings

@@ -3,6 +3,7 @@ import type {
   ApiKeyCreateResponse,
   ApiKeyListResponse,
   AssetInventoryResponse,
+  AuditLogListResponse,
   ChannelType,
   DomainCreateResponse,
   DomainFindingsListResponse,
@@ -616,5 +617,37 @@ export async function revokeApiKey(
   return requestJson<void>(
     `/api/v1/orgs/${orgId}/api-keys/${encodeURIComponent(keyId)}`,
     { method: "DELETE", creds },
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Immutable Compliance Audit Logs (Admin / Owner)
+// ---------------------------------------------------------------------------
+
+export async function listAuditLogs(
+  creds: WorkspaceCredentials,
+  params: {
+    action?: string;
+    resourceType?: string;
+    cursor?: string;
+    limit?: number;
+  } = {},
+): Promise<AuditLogListResponse> {
+  const orgId = encodeURIComponent(creds.organizationId.trim());
+  const search = new URLSearchParams();
+  if (params.action?.trim()) {
+    search.set("action", params.action.trim());
+  }
+  if (params.resourceType?.trim()) {
+    search.set("resource_type", params.resourceType.trim());
+  }
+  if (params.cursor) {
+    search.set("cursor", params.cursor);
+  }
+  search.set("limit", String(params.limit ?? 25));
+
+  return requestJson<AuditLogListResponse>(
+    `/api/v1/orgs/${orgId}/audit-logs?${search.toString()}`,
+    { creds },
   );
 }

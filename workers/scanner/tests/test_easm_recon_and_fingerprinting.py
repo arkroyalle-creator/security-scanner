@@ -939,6 +939,7 @@ def test_registered_default_plugins_have_unique_ids_and_ordered_phases() -> None
         "subfinder",
         "email_security",
         "tech_fingerprint",
+        "tls_deep_audit",
         "passive_http_hygiene",
         "api_security",
         "js_analyzer",
@@ -948,6 +949,7 @@ def test_registered_default_plugins_have_unique_ids_and_ordered_phases() -> None
     assert phase_map["subfinder"] == "recon"
     assert phase_map["email_security"] == "probe"
     assert phase_map["tech_fingerprint"] == "probe"
+    assert phase_map["tls_deep_audit"] == "probe"
     assert phase_map["passive_http_hygiene"] == "scan"
     assert phase_map["api_security"] == "scan"
     assert phase_map["js_analyzer"] == "scan"

@@ -515,15 +515,16 @@ def test_js_analyzer_templates_resolve_cleanly_for_en_ckb_ar(
     assert res.code_fix_snippet.isascii()
 
 
-def test_default_plugin_registry_has_7_plugins_and_31_distinct_checks_zero_duplicates() -> None:
+def test_default_plugin_registry_has_8_plugins_and_36_distinct_checks_zero_duplicates() -> None:
     plugins = build_default_plugins()
     plugin_ids = [p.plugin_id for p in plugins]
-    assert len(plugins) == 7
-    assert len(set(plugin_ids)) == 7
+    assert len(plugins) == 8
+    assert len(set(plugin_ids)) == 8
     assert set(plugin_ids) == {
         "subfinder",
         "email_security",
         "tech_fingerprint",
+        "tls_deep_audit",
         "passive_http_hygiene",
         "api_security",
         "js_analyzer",
@@ -536,5 +537,5 @@ def test_default_plugin_registry_has_7_plugins_and_31_distinct_checks_zero_dupli
         for (pid, check_id) in _TEMPLATES
         if pid in registered_plugin_set
     ]
-    assert len(registered_checks) == 31
-    assert len(set(registered_checks)) == 31
+    assert len(registered_checks) == 36
+    assert len(set(registered_checks)) == 36

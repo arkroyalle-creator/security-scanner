@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -34,33 +34,39 @@ async def persist_scan_results(
 
     # 1. Upsert discovered assets by (organization_id, domain_id, asset_type, value)
     for asset in assets:
-        upsert_stmt = (
-            pg_insert(assets_table)
-            .values(
-                id=uuid.uuid4(),
-                organization_id=organization_id,
-                domain_id=domain_id,
-                asset_type=asset.asset_type,
-                value=asset.value,
-                ip_addresses=list(asset.ip_addresses),
-                ports=list(asset.ports),
-                tech_stack=list(asset.tech_stack),
-                is_active=True,
-                first_seen_at=now,
-                last_seen_at=now,
-            )
-            .on_conflict_do_update(
-                constraint="uq_assets_org_domain_type_value",
-                set_={
-                    "ip_addresses": list(asset.ip_addresses),
-                    "ports": list(asset.ports),
-                    "tech_stack": list(asset.tech_stack),
-                    "is_active": True,
-                    "last_seen_at": now,
-                },
-            )
-            .returning(assets_table.c.id)
+        insert_stmt = pg_insert(assets_table).values(
+            id=uuid.uuid4(),
+            organization_id=organization_id,
+            domain_id=domain_id,
+            asset_type=asset.asset_type,
+            value=asset.value,
+            ip_addresses=list(asset.ip_addresses),
+            ports=list(asset.ports),
+            tech_stack=list(asset.tech_stack),
+            tls_issuer=asset.tls_issuer,
+            tls_expires_at=asset.tls_expires_at,
+            is_active=True,
+            first_seen_at=now,
+            last_seen_at=now,
         )
+        upsert_stmt = insert_stmt.on_conflict_do_update(
+            constraint="uq_assets_org_domain_type_value",
+            set_={
+                "ip_addresses": list(asset.ip_addresses),
+                "ports": list(asset.ports),
+                "tech_stack": list(asset.tech_stack),
+                "tls_issuer": func.coalesce(
+                    insert_stmt.excluded.tls_issuer,
+                    assets_table.c.tls_issuer,
+                ),
+                "tls_expires_at": func.coalesce(
+                    insert_stmt.excluded.tls_expires_at,
+                    assets_table.c.tls_expires_at,
+                ),
+                "is_active": True,
+                "last_seen_at": now,
+            },
+        ).returning(assets_table.c.id)
         asset_id: UUID = (await session.execute(upsert_stmt)).scalar_one()
         asset_id_by_value[asset.value.lower()] = asset_id
         assets_upserted += 1

@@ -360,14 +360,14 @@ def test_takeover_template_resolves_cleanly_for_en_ckb_ar(lang: ReportLanguage) 
     assert res.code_fix_snippet.isascii()
 
 
-def test_registry_audit_has_7_plugins_and_31_distinct_checks_zero_duplicates() -> None:
+def test_registry_audit_has_8_plugins_and_36_distinct_checks_zero_duplicates() -> None:
     plugins = build_default_plugins()
     plugin_ids = [p.plugin_id for p in plugins]
-    assert len(plugins) == 7
-    assert len(set(plugin_ids)) == 7
+    assert len(plugins) == 8
+    assert len(set(plugin_ids)) == 8
     checks = [cid for (pid, cid) in _TEMPLATES if pid in set(plugin_ids)]
-    assert len(checks) == 31
-    assert len(set(checks)) == 31
+    assert len(checks) == 36
+    assert len(set(checks)) == 36
 
 
 # ---------------------------------------------------------------------------

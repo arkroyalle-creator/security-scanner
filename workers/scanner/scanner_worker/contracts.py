@@ -3,6 +3,7 @@
 import hashlib
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
+from datetime import datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Literal
 from uuid import UUID
@@ -30,6 +31,8 @@ class DiscoveredAsset(BaseModel):
     ip_addresses: tuple[str, ...] = ()
     ports: tuple[int, ...] = ()
     tech_stack: tuple[str, ...] = ()
+    tls_issuer: str | None = None
+    tls_expires_at: datetime | None = None
 
 
 class UnifiedFinding(BaseModel):
@@ -85,6 +88,7 @@ class PluginContext:
     max_hosts: int = 15
     discovered_hosts: list[str] = field(default_factory=list)
     tech_stack_map: dict[str, list[str]] = field(default_factory=dict)
+    tls_metadata_map: dict[str, tuple[str | None, datetime | None]] = field(default_factory=dict)
     rate_limiter: "AdaptiveWafRateLimiter | None" = None
 
 

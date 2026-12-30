@@ -7,6 +7,7 @@ import {
   Globe,
   KeyRound,
   Layers,
+  ScrollText,
   ShieldAlert,
 } from "lucide-react";
 
@@ -14,6 +15,7 @@ import { ErrorBanner } from "@/components/ErrorBanner";
 import { useLanguage } from "@/components/LanguageProvider";
 import { ApiKeysTab } from "@/components/dashboard/ApiKeysTab";
 import { AssetsTab } from "@/components/dashboard/AssetsTab";
+import { AuditTab } from "@/components/dashboard/AuditTab";
 import { DomainsTab } from "@/components/dashboard/DomainsTab";
 import { FindingsTab } from "@/components/dashboard/FindingsTab";
 import { NotificationsTab } from "@/components/dashboard/NotificationsTab";
@@ -39,7 +41,8 @@ type DashboardTabId =
   | "scans"
   | "findings"
   | "notifications"
-  | "api_keys";
+  | "api_keys"
+  | "audit";
 
 const SESSION_STORAGE_KEY = "secscan_workspace_session";
 
@@ -203,6 +206,7 @@ export function DashboardShell() {
     { id: "findings", label: dict.dashboard.tabFindings, icon: ShieldAlert },
     { id: "notifications", label: dict.dashboard.tabNotifications, icon: Bell },
     { id: "api_keys", label: dict.dashboard.tabApiKeys, icon: KeyRound },
+    { id: "audit", label: dict.dashboard.tabAudit, icon: ScrollText },
   ];
 
   return (
@@ -296,8 +300,10 @@ export function DashboardShell() {
         <FindingsTab credentials={credentials} domains={domains} />
       ) : activeTab === "notifications" ? (
         <NotificationsTab credentials={credentials} />
-      ) : (
+      ) : activeTab === "api_keys" ? (
         <ApiKeysTab credentials={credentials} />
+      ) : (
+        <AuditTab credentials={credentials} />
       )}
     </div>
   );

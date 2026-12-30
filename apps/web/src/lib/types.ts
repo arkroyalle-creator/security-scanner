@@ -393,3 +393,20 @@ export interface WebhookDeliveryListResponse {
   channel_id: string;
   items: WebhookDeliveryItem[];
 }
+
+export interface AuditLogItem {
+  id: string;
+  actor_user_id: string | null;
+  action: string;
+  resource_type: string;
+  resource_id: string | null;
+  metadata: Record<string, unknown>;
+  ip_address: string | null;
+  created_at: string;
+}
+
+export interface AuditLogListResponse {
+  items: AuditLogItem[];
+  next_cursor: string | null;
+  distinct_actions: string[];
+}

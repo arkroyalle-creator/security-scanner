@@ -27,15 +27,21 @@ from scanner_worker.plugins.tech_fingerprint_plugin import (
     TechFingerprintResult,
     fingerprint_http_response,
 )
+from scanner_worker.plugins.tls_deep_audit_plugin import (
+    TlsDeepAuditPlugin,
+    TlsHandshakeSnapshot,
+    hostname_matches_san,
+)
 from scanner_worker.plugins.wildcard_filter import WildcardFilter
 
 
 def build_default_plugins() -> tuple[BaseScannerPlugin, ...]:
-    """Return the default curated, non-overlapping 3-phase scanner plugin pipeline (7 plugins)."""
+    """Return the default curated, non-overlapping 3-phase scanner plugin pipeline (8 plugins)."""
     return (
         SubfinderPlugin(),
         EmailSecurityPlugin(),
         TechFingerprintPlugin(emit_version_disclosure=False),
+        TlsDeepAuditPlugin(),
         PassiveHttpHygienePlugin(),
         ApiSecurityPlugin(),
         JsAnalyzerPlugin(),
@@ -57,12 +63,15 @@ __all__ = [
     "TakeoverSignature",
     "TechFingerprintPlugin",
     "TechFingerprintResult",
+    "TlsDeepAuditPlugin",
+    "TlsHandshakeSnapshot",
     "WildcardFilter",
     "build_default_plugins",
     "extract_api_endpoints",
     "extract_same_scope_script_urls",
     "extract_sourcemap_url",
     "fingerprint_http_response",
+    "hostname_matches_san",
     "is_in_scope_subdomain",
     "is_valid_sourcemap_json",
     "match_takeover_provider",

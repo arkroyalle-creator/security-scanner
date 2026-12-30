@@ -39,6 +39,7 @@ export interface Dictionary {
     tabFindings: string;
     tabNotifications: string;
     tabApiKeys: string;
+    tabAudit: string;
     connectTitle: string;
     connectPrompt: string;
     reportLanguageLabel: string;
@@ -185,6 +186,37 @@ export interface Dictionary {
     loadDeliveriesError: string;
     refreshDeliveries: string;
   };
+  audit: {
+    title: string;
+    subtitle: string;
+    allActions: string;
+    allResources: string;
+    refresh: string;
+    loadMore: string;
+    colTime: string;
+    colAction: string;
+    colResource: string;
+    colActor: string;
+    colIp: string;
+    colMetadata: string;
+    actorSystem: string;
+    emptyTitle: string;
+    emptySubtitle: string;
+    adminRequiredTitle: string;
+    adminRequiredBody: string;
+  };
+  findingsTimeline: {
+    title: string;
+    empty: string;
+    detected: string;
+    fixed: string;
+    resolved: string;
+    reopened: string;
+    statusChanged: string;
+    acceptedRisk: string;
+    falsePositive: string;
+    acknowledged: string;
+  };
 }
 
 export const DICTIONARIES: Record<Locale, Dictionary> = {
@@ -236,6 +268,7 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
       tabFindings: "Findings & AI Triage",
       tabNotifications: "Notifications",
       tabApiKeys: "API Keys",
+      tabAudit: "Audit Log",
       connectTitle: "Workspace Connection",
       connectPrompt:
         "Enter your Organization UUID and either a Supabase Bearer JWT or Local Dev X-User-ID above to load tenant data.",
@@ -391,6 +424,40 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
       loadDeliveriesError: "Failed to load delivery history.",
       refreshDeliveries: "Refresh",
     },
+    audit: {
+      title: "Immutable Compliance Audit Log",
+      subtitle:
+        "Append-only record of domain verifications, scan triggers, finding triage, API key usage, and workspace settings (Admin / Owner).",
+      allActions: "All Actions",
+      allResources: "All Resources",
+      refresh: "Refresh",
+      loadMore: "Load More Events",
+      colTime: "Timestamp",
+      colAction: "Action",
+      colResource: "Resource",
+      colActor: "Actor",
+      colIp: "IP Address",
+      colMetadata: "Metadata",
+      actorSystem: "API Key / System",
+      emptyTitle: "No audit events match your filters.",
+      emptySubtitle:
+        "Security actions across domains, scans, findings, and API keys are recorded automatically.",
+      adminRequiredTitle: "Admin or Owner Role Required",
+      adminRequiredBody:
+        "Compliance audit logs are restricted to organization Admins and Owners to protect operational metadata.",
+    },
+    findingsTimeline: {
+      title: "Finding Lifecycle Timeline",
+      empty: "No lifecycle events recorded yet.",
+      detected: "Detected",
+      fixed: "Fixed",
+      resolved: "Fixed",
+      reopened: "Reopened",
+      statusChanged: "Status Changed",
+      acceptedRisk: "Accepted Risk",
+      falsePositive: "Marked False Positive",
+      acknowledged: "Acknowledged",
+    },
   },
   ckb: {
     dir: "rtl",
@@ -440,6 +507,7 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
       tabFindings: "دۆزراوەکان و AI",
       tabNotifications: "ئاگادارکردنەوەکان",
       tabApiKeys: "کلیلەکانی API",
+      tabAudit: "تۆماری یاسایی",
       connectTitle: "پەیوەندی بە وۆرکسپەیس",
       connectPrompt:
         "تکایە ناسنامەی ڕێکخراو (Organization UUID) و تۆکنی JWT یان X-User-IDـی گەشەپێدان بنووسە بۆ هێنانی داتاکان.",
@@ -594,6 +662,40 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
       emptyDeliveries: "هێشتا هیچ ناردنێک تۆمار نەکراوە.",
       loadDeliveriesError: "هێنانی مێژووی ناردن سەرکەوتوو نەبوو.",
       refreshDeliveries: "نوێکردنەوە",
+    },
+    audit: {
+      title: "تۆماری یاسایی و پابەندبوون (نەگۆڕ)",
+      subtitle:
+        "تۆماری نەگۆڕی پشتڕاستکردنەوەی دۆمەینەکان، پشکنینەکان، بڕیارەکانی دۆزراوەکان و بەکارهێنانی کلیلەکانی API (بەڕێوەبەر / خاوەن).",
+      allActions: "هەموو کردارەکان",
+      allResources: "هەموو سەرچاوەکان",
+      refresh: "نوێکردنەوە",
+      loadMore: "بارکردنی زیاتر",
+      colTime: "کات",
+      colAction: "کردار",
+      colResource: "سەرچاوە",
+      colActor: "ئەنجامدەر",
+      colIp: "ناونیشانی IP",
+      colMetadata: "وردەکاری",
+      actorSystem: "کلیلی API / سیستەم",
+      emptyTitle: "هیچ تۆمارێک بەم فلتەرانە نەدۆزرایەوە.",
+      emptySubtitle:
+        "کردارە ئاسایشییەکانی سەر دۆمەین و پشکنین و کلیلەکان بە خۆکارانە لێرە تۆمار دەکرێن.",
+      adminRequiredTitle: "دەسەڵاتی بەڕێوەبەر یان خاوەن پێویستە",
+      adminRequiredBody:
+        "بینینی تۆماری یاسایی تەنها بۆ بەڕێوەبەر (Admin) و خاوەن (Owner) ڕێگەپێدراوە.",
+    },
+    findingsTimeline: {
+      title: "مێژووی قۆناغەکانی دۆزراوە",
+      empty: "هێشتا هیچ ڕووداوێک تۆمار نەکراوە.",
+      detected: "دۆزرایەوە",
+      fixed: "چارەسەرکرا",
+      resolved: "چارەسەرکرا",
+      reopened: "دووبارە کرایەوە",
+      statusChanged: "دۆخ گۆڕدرا",
+      acceptedRisk: "مەترسی قبوڵکرا",
+      falsePositive: "وەک هەڵە دیاریکرا",
+      acknowledged: "پشتڕاستکرایەوە",
     },
   },
 };

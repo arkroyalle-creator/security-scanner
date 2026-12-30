@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 
 import { ErrorBanner } from "@/components/ErrorBanner";
+import { useLanguage } from "@/components/LanguageProvider";
 import { SeverityBadge } from "@/components/SeverityBadge";
 import { StatusBadge } from "@/components/StatusBadge";
 import {
@@ -38,6 +39,7 @@ interface FindingsTabProps {
 }
 
 export function FindingsTab({ credentials, domains }: FindingsTabProps) {
+  const { dict } = useLanguage();
   const [selectedDomainId, setSelectedDomainId] = useState<string>(
     domains[0]?.id ?? "",
   );
@@ -499,32 +501,81 @@ export function FindingsTab({ credentials, domains }: FindingsTabProps) {
                   {/* Chronological Event Timeline */}
                   <section>
                     <h4 className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-400">
-                      <History className="h-3.5 w-3.5" />
-                      <span>Lifecycle Timeline ({activeFinding.events.length})</span>
+                      <History className="h-3.5 w-3.5 text-cyan-400" />
+                      <span>
+                        {dict.findingsTimeline.title} ({activeFinding.events.length})
+                      </span>
                     </h4>
-                    <ol className="mt-3 space-y-2.5 border-s border-slate-800 ps-4">
-                      {activeFinding.events.map((ev) => (
-                        <li
-                          key={ev.id}
-                          className="rounded-xl border border-slate-800/80 bg-slate-950/60 p-3 text-xs"
-                        >
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <span className="font-mono font-semibold text-cyan-300">
-                              {ev.event_type}
-                              {ev.previous_status || ev.new_status
-                                ? ` (${ev.previous_status ?? "none"} → ${ev.new_status ?? "none"})`
-                                : ""}
-                            </span>
-                            <span className="font-mono text-[10px] text-slate-500">
-                              {new Date(ev.created_at).toLocaleString()}
-                            </span>
-                          </div>
-                          {ev.note && (
-                            <p className="mt-1 text-slate-300">{ev.note}</p>
-                          )}
-                        </li>
-                      ))}
-                    </ol>
+                    {activeFinding.events.length === 0 ? (
+                      <p className="mt-2.5 rounded-xl border border-dashed border-slate-800 px-3 py-4 text-center text-xs text-slate-500">
+                        {dict.findingsTimeline.empty}
+                      </p>
+                    ) : (
+                      <ol className="relative mt-3 space-y-3 border-s-2 border-slate-800 ps-5">
+                        {activeFinding.events.map((ev) => {
+                          const evType = ev.event_type.toLowerCase();
+                          const nextStatus = (ev.new_status ?? "").toLowerCase();
+                          let dotColor = "bg-cyan-400 ring-cyan-500/30";
+                          let label = dict.findingsTimeline.statusChanged;
+                          if (evType === "detected") {
+                            dotColor = "bg-amber-400 ring-amber-500/30";
+                            label = dict.findingsTimeline.detected;
+                          } else if (evType === "reopened") {
+                            dotColor = "bg-rose-500 ring-rose-500/30";
+                            label = dict.findingsTimeline.reopened;
+                          } else if (evType === "resolved" || nextStatus === "fixed") {
+                            dotColor = "bg-emerald-400 ring-emerald-500/30";
+                            label = dict.findingsTimeline.fixed;
+                          } else if (nextStatus === "accepted_risk") {
+                            dotColor = "bg-purple-400 ring-purple-500/30";
+                            label = dict.findingsTimeline.acceptedRisk;
+                          } else if (nextStatus === "false_positive") {
+                            dotColor = "bg-slate-400 ring-slate-500/30";
+                            label = dict.findingsTimeline.falsePositive;
+                          } else if (nextStatus === "acknowledged") {
+                            dotColor = "bg-amber-300 ring-amber-400/30";
+                            label = dict.findingsTimeline.acknowledged;
+                          }
+
+                          return (
+                            <li
+                              key={ev.id}
+                              className="relative rounded-xl border border-slate-800/80 bg-slate-950/60 p-3 text-xs"
+                            >
+                              <span
+                                aria-hidden="true"
+                                className={`absolute -start-[27px] top-4 h-3 w-3 rounded-full ring-4 ${dotColor}`}
+                              />
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="font-semibold text-slate-100">
+                                    {label}
+                                  </span>
+                                  {(ev.previous_status || ev.new_status) && (
+                                    <span
+                                      dir="ltr"
+                                      className="rounded bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] text-slate-400"
+                                    >
+                                      {ev.previous_status ?? "none"} →{" "}
+                                      {ev.new_status ?? "none"}
+                                    </span>
+                                  )}
+                                </div>
+                                <span
+                                  dir="ltr"
+                                  className="font-mono text-[10px] text-slate-500"
+                                >
+                                  {new Date(ev.created_at).toLocaleString()}
+                                </span>
+                              </div>
+                              {ev.note && (
+                                <p className="mt-1.5 text-slate-300">{ev.note}</p>
+                              )}
+                            </li>
+                          );
+                        })}
+                      </ol>
+                    )}
                   </section>
                 </>
               ) : null}

@@ -763,6 +763,121 @@ _TEMPLATES: dict[tuple[str, str], _FallbackTemplate] = {
             "# DELETE CNAME <subdomain>.yourdomain.com -> <unclaimed-cloud-target>"
         ),
     ),
+    ("tls_deep_audit", "tls_cert_expired"): _FallbackTemplate(
+        executive_summary=(
+            "The TLS certificate presented on port 443 has already expired, causing browser "
+            "trust warnings and breaking encrypted API clients."
+        ),
+        business_risk=(
+            "Expired certificates cause immediate customer outage, erode brand trust, and train "
+            "users to click through certificate warnings, increasing man-in-the-middle risk."
+        ),
+        false_positive_prob=0.02,
+        false_positive_reason=(
+            "Direct X.509 peer certificate inspection confirmed notAfter is in the past."
+        ),
+        remediation_steps=(
+            "Issue and install a new TLS certificate immediately via ACME/Certbot or your CDN.",
+            "Reload the web server or edge proxy and verify the new leaf certificate chain.",
+            "Enable automated renewal timers and monitor certificate expiry alerts.",
+        ),
+        code_fix_snippet=(
+            "# Renew immediately with Certbot and reload Nginx\n"
+            "sudo certbot renew --force-renewal --deploy-hook 'systemctl reload nginx'"
+        ),
+    ),
+    ("tls_deep_audit", "tls_cert_expiring_critical"): _FallbackTemplate(
+        executive_summary=(
+            "The active TLS certificate will expire within 7 days, creating an imminent risk "
+            "of HTTPS service outage across browsers and API integrations."
+        ),
+        business_risk=(
+            "If renewal fails before expiration, automated integrations and customer sessions "
+            "will fail hard with TLS validation errors."
+        ),
+        false_positive_prob=0.03,
+        false_positive_reason=(
+            "Observed X.509 certificate notAfter timestamp is within 7 days of current UTC time."
+        ),
+        remediation_steps=(
+            "Trigger manual or ACME certificate renewal immediately and verify deployment.",
+            "Check Certbot/systemd renewal logs or DNS-01 challenge permissions for failures.",
+            "Confirm the renewed certificate is served via live TLS handshake inspection.",
+        ),
+        code_fix_snippet=(
+            "# Trigger immediate Certbot renewal check\n"
+            "sudo certbot renew --dry-run && sudo certbot renew"
+        ),
+    ),
+    ("tls_deep_audit", "tls_cert_expiring_soon"): _FallbackTemplate(
+        executive_summary=(
+            "The TLS certificate expires within the next 30 days and should be rotated before "
+            "entering the critical expiry window."
+        ),
+        business_risk=(
+            "Unmonitored upcoming certificate expiration can lead to unplanned downtime if "
+            "automated renewal is misconfigured or DNS challenges fail."
+        ),
+        false_positive_prob=0.05,
+        false_positive_reason=(
+            "Observed X.509 certificate notAfter timestamp is between 8 and 30 days away."
+        ),
+        remediation_steps=(
+            "Verify your automated ACME/managed TLS renewal job is healthy and scheduled.",
+            "Rotate the certificate early if managed manually and confirm chain validity.",
+        ),
+        code_fix_snippet=(
+            "# Verify systemd Certbot renewal timer\n"
+            "systemctl list-timers | grep certbot && sudo certbot renew --dry-run"
+        ),
+    ),
+    ("tls_deep_audit", "tls_protocol_deprecated"): _FallbackTemplate(
+        executive_summary=(
+            "The server negotiated a deprecated SSL/TLS protocol version (SSLv2/v3, TLS 1.0, "
+            "or TLS 1.1) that lacks modern authenticated encryption guarantees."
+        ),
+        business_risk=(
+            "Legacy TLS versions are vulnerable to downgrade and padding-oracle attacks and "
+            "violate PCI-DSS, SOC 2, and modern browser security baselines."
+        ),
+        false_positive_prob=0.03,
+        false_positive_reason=(
+            "Live TLS handshake directly negotiated a deprecated protocol version."
+        ),
+        remediation_steps=(
+            "Disable SSLv2, SSLv3, TLS 1.0, and TLS 1.1 in your TLS termination configuration.",
+            "Enforce TLSv1.2 and TLSv1.3 with AEAD cipher suites (ECDHE + AES-GCM / ChaCha20).",
+            "Reload the reverse proxy or CDN TLS policy and re-scan to confirm remediation.",
+        ),
+        code_fix_snippet=(
+            "# Nginx TLS 1.2+ / 1.3 hardening\n"
+            "ssl_protocols TLSv1.2 TLSv1.3;\n"
+            "ssl_prefer_server_ciphers off;"
+        ),
+    ),
+    ("tls_deep_audit", "tls_san_hostname_mismatch"): _FallbackTemplate(
+        executive_summary=(
+            "The TLS certificate served for this host does not list a matching DNS Subject "
+            "Alternative Name (SAN) per RFC 6125."
+        ),
+        business_risk=(
+            "Strict TLS clients and browsers reject mismatched certificates, causing service "
+            "failures or pushing users into unsafe certificate override habits."
+        ),
+        false_positive_prob=0.04,
+        false_positive_reason=(
+            "RFC 6125 DNS-ID validation confirmed neither SAN entries nor CN match the hostname."
+        ),
+        remediation_steps=(
+            "Verify SNI virtual host routing binds the correct certificate to this hostname.",
+            "Re-issue the certificate with the exact hostname included in the SAN DNS list.",
+            "Confirm a clean match across root and subdomain entries after deployment.",
+        ),
+        code_fix_snippet=(
+            "# Issue SAN certificate covering exact hostnames via Certbot\n"
+            "sudo certbot certonly --nginx -d example.com -d api.example.com"
+        ),
+    ),
 }
 
 _LOCALIZED_SEVERITY: dict[ReportLanguage, dict[str, str]] = {
@@ -933,6 +1048,26 @@ _LOCALIZED_CHECK_TITLES: dict[tuple[str, str], dict[str, str]] = {
     ("subdomain_takeover_risk", "dns_dangling_cname_takeover_risk"): {
         "ckb": "مەترسی دەستبەسەرداگرتنی سەبدۆمەین بەهۆی تۆماری CNAMEـی هەڵواسراو (CWE-350)",
         "ar": "خطر الاستيلاء على النطاق الفرعي بسبب سجل CNAME معلّق (CWE-350)",
+    },
+    ("tls_deep_audit", "tls_cert_expired"): {
+        "ckb": "بەسەرچوونی بڕوانامەی TLS لەسەر پۆرتی 443 (CWE-295)",
+        "ar": "انتهاء صلاحية شهادة TLS على المنفذ 443 (CWE-295)",
+    },
+    ("tls_deep_audit", "tls_cert_expiring_critical"): {
+        "ckb": "نزیکبوونەوەی زۆر خێرای بەسەرچوونی بڕوانامەی TLS (کەمتر لە 7 ڕۆژ)",
+        "ar": "اقتراب انتهاء شهادة TLS بشكل حرج (أقل من 7 أيام)",
+    },
+    ("tls_deep_audit", "tls_cert_expiring_soon"): {
+        "ckb": "بەسەرچوونی بڕوانامەی TLS لە ماوەی 30 ڕۆژی داهاتوودا",
+        "ar": "انتهاء شهادة TLS خلال الـ 30 يوماً القادمة",
+    },
+    ("tls_deep_audit", "tls_protocol_deprecated"): {
+        "ckb": "بەکارهێنانی پرۆتۆکۆڵی کۆن و لاوازی TLS (TLS 1.0 / 1.1)",
+        "ar": "استخدام بروتوكول TLS قديم وغير آمن (TLS 1.0 / 1.1)",
+    },
+    ("tls_deep_audit", "tls_san_hostname_mismatch"): {
+        "ckb": "نەگونجانی ناوی دۆمەین لەگەڵ تۆماری SAN لە بڕوانامەی TLS",
+        "ar": "عدم تطابق اسم المضيف مع سجلات SAN في شهادة TLS",
     },
 }
 
