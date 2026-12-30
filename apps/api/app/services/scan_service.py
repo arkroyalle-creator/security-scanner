@@ -22,6 +22,7 @@ from app.models.finding import Finding
 from app.models.scan_job import ScanJob
 from app.schemas.scan import ScanDiffFindingItem, ScanDiffResponse, ScanDiffSummary
 from app.services.exceptions import (
+    ConflictError,
     DomainNotFoundError,
     DomainNotVerifiedError,
     QuotaExceededError,
@@ -74,6 +75,7 @@ class ScanService:
         domain_id: UUID,
         trigger_type: str = "manual",
         ip_address: str | None = None,
+        idempotency_key: str | None = None,
     ) -> ScanJob:
         """Validate circuit breaker, INV-01 & plan quotas, persist scan + audit, and enqueue."""
         if self._redis is not None and self._settings is not None:
@@ -88,6 +90,30 @@ class ScanService:
         org = await org_repo.get_organization_for_update(self._session, auth.organization_id)
         if org is None:
             raise DomainNotFoundError("Organization not found.")
+
+        clean_idem_key = (
+            idempotency_key.strip()[:128]
+            if idempotency_key is not None and idempotency_key.strip()
+            else None
+        )
+        if clean_idem_key is not None:
+            existing_scan_id = await audit_repo.find_scan_id_by_idempotency_key(
+                self._session,
+                auth.organization_id,
+                clean_idem_key,
+            )
+            if existing_scan_id is not None:
+                existing_job = await scan_repo.get_scan_job(
+                    self._session,
+                    auth.organization_id,
+                    existing_scan_id,
+                )
+                if existing_job is not None:
+                    if existing_job.domain_id != domain_id:
+                        raise ConflictError(
+                            "Idempotency-Key was already used for a different domain.",
+                        )
+                    return existing_job
 
         domain = await domain_repo.get_by_id(self._session, auth.organization_id, domain_id)
         if domain is None:
@@ -130,6 +156,13 @@ class ScanService:
             domain_id=domain.id,
             trigger_type=trigger_type,
         )
+        audit_meta: dict[str, Any] = {
+            "domain_id": str(domain.id),
+            "hostname": domain.hostname,
+            "trigger_type": trigger_type,
+        }
+        if clean_idem_key is not None:
+            audit_meta["idempotency_key"] = clean_idem_key
         await audit_repo.create_audit_log(
             self._session,
             auth.organization_id,
@@ -137,11 +170,7 @@ class ScanService:
             action="scan.triggered",
             resource_type="scan_job",
             resource_id=job.id,
-            metadata={
-                "domain_id": str(domain.id),
-                "hostname": domain.hostname,
-                "trigger_type": trigger_type,
-            },
+            metadata=audit_meta,
             ip_address=ip_address,
         )
         await self._session.commit()

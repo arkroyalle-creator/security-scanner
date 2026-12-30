@@ -136,14 +136,34 @@ async def list_expiring_risk_acceptances(
 async def list_completed_scans_for_org(
     session: AsyncSession,
     organization_id: UUID,
+    *,
+    per_domain_limit: int = 6,
 ) -> list[ScanJob]:
-    """Return completed scans for organization_id ordered newest-first for latest score & delta."""
-    stmt = (
-        select(ScanJob)
+    """Return up to per_domain_limit latest completed scans per domain (bounded O(domains))."""
+    ranked = (
+        select(
+            ScanJob.id.label("scan_id"),
+            func.row_number()
+            .over(
+                partition_by=ScanJob.domain_id,
+                order_by=(
+                    ScanJob.completed_at.desc().nullslast(),
+                    ScanJob.created_at.desc(),
+                    ScanJob.id.desc(),
+                ),
+            )
+            .label("rn"),
+        )
         .where(
             ScanJob.organization_id == organization_id,
             ScanJob.status == "completed",
         )
+        .subquery()
+    )
+    stmt = (
+        select(ScanJob)
+        .join(ranked, ScanJob.id == ranked.c.scan_id)
+        .where(ranked.c.rn <= per_domain_limit)
         .order_by(
             ScanJob.completed_at.desc().nullslast(),
             ScanJob.created_at.desc(),

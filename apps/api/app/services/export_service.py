@@ -57,7 +57,7 @@ class ExportResult:
 def sanitize_csv_cell(value: str | None) -> str:
     """Neutralize spreadsheet formula injection (CWE-1236) and strip NUL bytes.
 
-    Prefixes any value (or space-trimmed value) starting with ``=``, ``+``, ``-``,
+    Prefixes any value (or whitespace-trimmed value) starting with ``=``, ``+``, ``-``,
     ``@``, ``\\t``, or ``\\r`` with a leading single quote ``'`` so Excel, LibreOffice,
     and Google Sheets treat the cell strictly as literal text.
     """
@@ -66,9 +66,9 @@ def sanitize_csv_cell(value: str | None) -> str:
     cleaned = value.replace("\x00", "")
     if not cleaned:
         return ""
-    stripped_spaces = cleaned.lstrip(" ")
+    stripped_leading = cleaned.lstrip()
     if cleaned[0] in _FORMULA_PREFIXES or (
-        stripped_spaces and stripped_spaces[0] in _FORMULA_PREFIXES
+        stripped_leading and stripped_leading[0] in _FORMULA_PREFIXES
     ):
         return "'" + cleaned
     return cleaned

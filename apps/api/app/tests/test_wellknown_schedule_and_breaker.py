@@ -554,7 +554,7 @@ async def test_well_known_verifier_caps_oversized_body_at_4kib() -> None:
     )
     res = await verifier.verify_token("huge.example.com", expected)
     assert res.verified is False
-    assert res.reason == "token_mismatch"
+    assert res.reason == "response_too_large"
     assert stream.chunks_yielded <= (WELL_KNOWN_MAX_BYTES // 1024) + 1
 
 

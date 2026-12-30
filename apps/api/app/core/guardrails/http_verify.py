@@ -118,7 +118,7 @@ class HttpxWellKnownVerifier:
         scheme: Literal["https", "http"],
         pinned_ip: str,
         ascii_host: str,
-    ) -> tuple[int, str, str | None, bytes]:
+    ) -> tuple[int, str, str | None, bytes, bool]:
         ip_host = f"[{pinned_ip}]" if ":" in pinned_ip else pinned_ip
         pinned_url = f"{scheme}://{ip_host}{WELL_KNOWN_PATH}"
         # httpcore/anyio TLSStream.wrap requires sni_hostname as ASCII str (NEVER bytes).
@@ -139,12 +139,13 @@ class HttpxWellKnownVerifier:
             content_type = response.headers.get("content-type", "")
             location = response.headers.get("location")
             body_bytes = b""
+            truncated = False
             if status_code == 200:
-                body_bytes, _ = await _read_capped_bytes(
+                body_bytes, truncated = await _read_capped_bytes(
                     response,
                     max_bytes=self._max_bytes,
                 )
-            return (status_code, content_type, location, body_bytes)
+            return (status_code, content_type, location, body_bytes, truncated)
 
     async def verify_token(
         self,
@@ -180,7 +181,7 @@ class HttpxWellKnownVerifier:
             transport=self._transport,
         ) as client:
             try:
-                status_code, content_type, location, body_bytes = await self._fetch_once(
+                status_code, content_type, location, body_bytes, truncated = await self._fetch_once(
                     client,
                     scheme="https",
                     pinned_ip=pinned_ip,
@@ -191,11 +192,13 @@ class HttpxWellKnownVerifier:
                 final_scheme = "http"
                 checked_url = f"http://{ascii_host}{WELL_KNOWN_PATH}"
                 try:
-                    status_code, content_type, location, body_bytes = await self._fetch_once(
-                        client,
-                        scheme="http",
-                        pinned_ip=pinned_ip,
-                        ascii_host=ascii_host,
+                    status_code, content_type, location, body_bytes, truncated = (
+                        await self._fetch_once(
+                            client,
+                            scheme="http",
+                            pinned_ip=pinned_ip,
+                            ascii_host=ascii_host,
+                        )
                     )
                 except (httpx.HTTPError, OSError, TimeoutError):
                     return WellKnownVerifyResult(
@@ -213,7 +216,7 @@ class HttpxWellKnownVerifier:
                         final_scheme = "https"
                         checked_url = f"https://{ascii_host}{WELL_KNOWN_PATH}"
                         try:
-                            status_code, content_type, location, body_bytes = (
+                            status_code, content_type, location, body_bytes, truncated = (
                                 await self._fetch_once(
                                     client,
                                     scheme="https",
@@ -263,6 +266,15 @@ class HttpxWellKnownVerifier:
                 checked_url=f"{final_scheme}://{ascii_host}{WELL_KNOWN_PATH}",
                 checked_at=checked_at,
                 reason="html_content_type_rejected",
+                resolved_ips=tuple(ips),
+            )
+
+        if truncated:
+            return WellKnownVerifyResult(
+                verified=False,
+                checked_url=f"{final_scheme}://{ascii_host}{WELL_KNOWN_PATH}",
+                checked_at=checked_at,
+                reason="response_too_large",
                 resolved_ips=tuple(ips),
             )
 

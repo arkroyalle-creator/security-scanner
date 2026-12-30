@@ -1,5 +1,6 @@
 """PDF renderer containment guardrails and text sanitizer (INV-09 / ADR-012)."""
 
+import re
 from typing import Any
 
 from scanner_worker.guardrails import redact_text
@@ -7,14 +8,18 @@ from scanner_worker.logging import get_logger
 
 logger = get_logger(__name__)
 
+# Strip Unicode BiDi override/isolate controls (Trojan Source / CWE-1007).
+_BIDI_CONTROL_RE = re.compile(r"[\u202a-\u202e\u2066-\u2069\u061c\u200e\u200f]")
+
 
 class RenderContainmentViolationError(RuntimeError):
     """Raised whenever WeasyPrint attempts to fetch ANY external or local URL resource."""
 
 
 def strip_dangerous_text(value: str, max_len: int = 2000) -> str:
-    """Scrub ASCII control characters, known secrets, and high-entropy tokens pre-render."""
-    return redact_text(value, max_length=max_len)
+    """Scrub BiDi overrides, ASCII control chars, secrets, and high-entropy tokens pre-render."""
+    bidi_clean = _BIDI_CONTROL_RE.sub("", value)
+    return redact_text(bidi_clean, max_length=max_len)
 
 
 class DenyAllURLFetcher:

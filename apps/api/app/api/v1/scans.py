@@ -48,6 +48,14 @@ def _resolve_trigger_type(
     return explicit if explicit is not None else "manual"
 
 
+def _extract_idempotency_key(request: Request) -> str | None:
+    raw = request.headers.get("Idempotency-Key")
+    if raw is None:
+        return None
+    cleaned = raw.strip()
+    return cleaned[:128] if cleaned else None
+
+
 @router.post(
     "/scans",
     response_model=ScanJobResponse,
@@ -68,6 +76,7 @@ async def trigger_scan(
         domain_id=payload.domain_id,
         trigger_type=_resolve_trigger_type(auth, request, payload.trigger_type),
         ip_address=_extract_client_ip(request),
+        idempotency_key=_extract_idempotency_key(request),
     )
     return ScanJobResponse.model_validate(job)
 
@@ -94,6 +103,7 @@ async def trigger_domain_scan(
         domain_id=domain_id,
         trigger_type=_resolve_trigger_type(auth, request, explicit),
         ip_address=_extract_client_ip(request),
+        idempotency_key=_extract_idempotency_key(request),
     )
     return ScanJobResponse.model_validate(job)
 

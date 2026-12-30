@@ -271,7 +271,7 @@ async def test_worker_reverifier_enforces_4kib_stream_cap() -> None:
     )
     res = await reverifier.verify_token("cap.example.com", expected)
     assert res.verified is False
-    assert res.reason == "token_mismatch"
+    assert res.reason == "response_too_large"
     assert stream.chunks_yielded <= (WELL_KNOWN_MAX_BYTES // 1024) + 1
 
 

@@ -105,3 +105,24 @@ async def list_distinct_audit_actions(
     )
     rows = (await session.execute(stmt)).scalars().all()
     return [str(val) for val in rows]
+
+
+async def find_scan_id_by_idempotency_key(
+    session: AsyncSession,
+    organization_id: UUID,
+    idempotency_key: str,
+) -> UUID | None:
+    """Return the existing scan_job_id recorded for (organization_id, idempotency_key)."""
+    stmt = (
+        select(AuditLog.resource_id)
+        .where(
+            AuditLog.organization_id == organization_id,
+            AuditLog.action == "scan.triggered",
+            AuditLog.resource_type == "scan_job",
+            AuditLog.resource_id.is_not(None),
+            AuditLog.event_metadata["idempotency_key"].astext == idempotency_key,
+        )
+        .order_by(desc(AuditLog.created_at))
+        .limit(1)
+    )
+    return (await session.execute(stmt)).scalar_one_or_none()
