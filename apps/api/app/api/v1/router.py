@@ -10,6 +10,7 @@ from app.api.v1.findings import router as findings_router
 from app.api.v1.members import router as members_router
 from app.api.v1.notification_channels import router as notification_channels_router
 from app.api.v1.orgs import router as orgs_router
+from app.api.v1.overview import router as overview_router
 from app.api.v1.public_scans import router as public_scans_router
 from app.api.v1.reports import router as reports_router
 from app.api.v1.scans import router as scans_router
@@ -24,6 +25,7 @@ api_v1_router.include_router(findings_router)
 api_v1_router.include_router(members_router)
 api_v1_router.include_router(notification_channels_router)
 api_v1_router.include_router(orgs_router)
+api_v1_router.include_router(overview_router)
 api_v1_router.include_router(public_scans_router)
 api_v1_router.include_router(reports_router)
 api_v1_router.include_router(scans_router)

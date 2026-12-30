@@ -33,6 +33,7 @@ export interface Dictionary {
   dashboard: {
     title: string;
     subtitle: string;
+    tabOverview: string;
     tabDomains: string;
     tabAssets: string;
     tabScans: string;
@@ -47,6 +48,46 @@ export interface Dictionary {
     reportLanguageHelper: string;
     reportLanguageSaving: string;
     reportLanguageSaved: string;
+  };
+  overview: {
+    title: string;
+    subtitle: string;
+    refresh: string;
+    kpiScoreTitle: string;
+    verifiedDomainsSuffix: string;
+    activeAssetsSuffix: string;
+    kpiOpenTitle: string;
+    acceptedRiskLabel: string;
+    falsePositiveLabel: string;
+    kpiMttrTitle: string;
+    resolvedFindingsSuffix: string;
+    kpiExpiringTitle: string;
+    expiringBreakdownTls: string;
+    expiringBreakdownDomains: string;
+    expiringBreakdownRisk: string;
+    leaderboardTitle: string;
+    leaderboardSubtitle: string;
+    manageDomains: string;
+    triageFindings: string;
+    noDomainsYet: string;
+    verifiedBadge: string;
+    unverifiedBadge: string;
+    actionCenterTitle: string;
+    actionCenterSubtitle: string;
+    actionCenterHealthy: string;
+    catTls: string;
+    catDomain: string;
+    catRisk: string;
+    expiredBadge: string;
+    daysLeftSuffix: string;
+    recentScansTitle: string;
+    viewAllScans: string;
+    noRecentScans: string;
+    colDomain: string;
+    colStatus: string;
+    colTrigger: string;
+    colScore: string;
+    colTimestamp: string;
   };
   usage: {
     planLabel: string;
@@ -378,6 +419,7 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
       title: "Security Operations Dashboard",
       subtitle:
         "Manage verified domains, explore attack surface assets, track score trends, triage AI-enriched findings, and manage API keys.",
+      tabOverview: "Overview",
       tabDomains: "Domains",
       tabAssets: "Assets",
       tabScans: "Scans & PDFs",
@@ -394,6 +436,51 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
         "Applies to newly generated AI triage and PDF reports.",
       reportLanguageSaving: "Saving...",
       reportLanguageSaved: "Saved",
+    },
+    overview: {
+      title: "Security Posture Overview",
+      subtitle:
+        "Executive posture score, remediation velocity, 14-day expiring items, and live scan activity.",
+      refresh: "Refresh",
+      kpiScoreTitle: "Security Posture Score",
+      verifiedDomainsSuffix: "verified domains",
+      activeAssetsSuffix: "active assets",
+      kpiOpenTitle: "Open Findings",
+      acceptedRiskLabel: "Accepted Risk",
+      falsePositiveLabel: "False Positive",
+      kpiMttrTitle: "Mean Time to Remediate",
+      resolvedFindingsSuffix: "resolved findings",
+      kpiExpiringTitle: "Expiring Soon (14d)",
+      expiringBreakdownTls: "TLS",
+      expiringBreakdownDomains: "Domains",
+      expiringBreakdownRisk: "Risk",
+      leaderboardTitle: "Domain Posture Leaderboard",
+      leaderboardSubtitle: "Weakest security scores prioritized first",
+      manageDomains: "Manage Domains",
+      triageFindings: "Triage Findings",
+      noDomainsYet:
+        "No domains registered yet. Add a domain to begin continuous monitoring.",
+      verifiedBadge: "Verified",
+      unverifiedBadge: "Pending",
+      actionCenterTitle: "14-Day Expirations & Action Center",
+      actionCenterSubtitle:
+        "TLS certificates, ownership tokens, and risk acceptances needing attention",
+      actionCenterHealthy:
+        "All TLS certificates, domain verifications, and risk acceptances are healthy for the next 14 days.",
+      catTls: "TLS Cert",
+      catDomain: "Domain Verify",
+      catRisk: "Risk Expiry",
+      expiredBadge: "Expired",
+      daysLeftSuffix: "d left",
+      recentScansTitle: "Recent Scan Activity",
+      viewAllScans: "View All Scans",
+      noRecentScans:
+        "No scans recorded yet. Run a scan from the Domains tab to populate activity.",
+      colDomain: "Domain",
+      colStatus: "Status",
+      colTrigger: "Trigger",
+      colScore: "Score",
+      colTimestamp: "Started",
     },
     usage: {
       planLabel: "Plan",
@@ -741,6 +828,7 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
       title: "داشبۆردی کارگێڕی ئاسایش",
       subtitle:
         "دۆمەینە پشتڕاستکراوەکان و ئەسێتەکان بەڕێوە ببە، ڕەوتی نمرە ببینە، کێشەکان بە AI شیبکەرەوە و کلیلەکانی API کۆنترۆڵ بکە.",
+      tabOverview: "پوختە",
       tabDomains: "دۆمەینەکان",
       tabAssets: "ئەسێتەکان",
       tabScans: "پشکنین و PDF",
@@ -757,6 +845,49 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
         "بۆ شیکردنەوەی نوێی AI و ڕاپۆرتەکانی PDF بەکاردێت.",
       reportLanguageSaving: "پاشەکەوت دەکرێت...",
       reportLanguageSaved: "پاشەکەوتکرا",
+    },
+    overview: {
+      title: "پوختەی دۆخی ئاسایش",
+      subtitle:
+        "نمرەی گشتی ئاسایش، خێرایی چارەسەرکردن (MTTR)، ئاگاداری بەسەرچوونی ١٤ ڕۆژە و دوایین پشکنینەکان.",
+      refresh: "نوێکردنەوە",
+      kpiScoreTitle: "نمرەی گشتی ئاسایش",
+      verifiedDomainsSuffix: "دۆمەینی پشتڕاستکراو",
+      activeAssetsSuffix: "ئەسێتی چالاک",
+      kpiOpenTitle: "دۆزراوە کراوەکان",
+      acceptedRiskLabel: "مەترسی قبووڵکراو",
+      falsePositiveLabel: "ئەنجامی هەڵە",
+      kpiMttrTitle: "تێکڕای کاتی چارەسەر (MTTR)",
+      resolvedFindingsSuffix: "دۆزراوەی چارەسەرکراو",
+      kpiExpiringTitle: "نزیک بە بەسەرچوون (١٤ ڕۆژ)",
+      expiringBreakdownTls: "TLS",
+      expiringBreakdownDomains: "دۆمەین",
+      expiringBreakdownRisk: "مەترسی",
+      leaderboardTitle: "پۆلێنبەندی دۆمەینەکان",
+      leaderboardSubtitle: "لاوازترین نمرەکان لە پێشەوە دانراون",
+      manageDomains: "بەڕێوەبردنی دۆمەینەکان",
+      triageFindings: "چارەسەرکردنی دۆزراوەکان",
+      noDomainsYet: "هێشتا هیچ دۆمەینێک تۆمار نەکراوە.",
+      verifiedBadge: "پشتڕاستکراو",
+      unverifiedBadge: "چاوەڕوانە",
+      actionCenterTitle: "ناوەندی کرداری بەسەرچوونی ١٤ ڕۆژە",
+      actionCenterSubtitle:
+        "بڕوانامەکانی TLS، تۆکنی خاوەندارێتی و قبووڵکردنی مەترسییەکان",
+      actionCenterHealthy:
+        "هەموو بڕوانامەکانی TLS و پشتڕاستکردنەوەکان بۆ ١٤ ڕۆژی داهاتوو تەندروستن.",
+      catTls: "بڕوانامەی TLS",
+      catDomain: "خاوەندارێتی دۆمەین",
+      catRisk: "مەترسی قبووڵکراو",
+      expiredBadge: "بەسەرچووە",
+      daysLeftSuffix: " ڕۆژ ماوە",
+      recentScansTitle: "دوایین چالاکی پشکنینەکان",
+      viewAllScans: "بینینی هەموو پشکنینەکان",
+      noRecentScans: "هێشتا هیچ پشکنینێک ئەنجام نەدراوە.",
+      colDomain: "دۆمەین",
+      colStatus: "دۆخ",
+      colTrigger: "جۆر",
+      colScore: "نمرە",
+      colTimestamp: "کات",
     },
     usage: {
       planLabel: "پلان",

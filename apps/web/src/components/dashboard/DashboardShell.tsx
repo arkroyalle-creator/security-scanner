@@ -7,6 +7,7 @@ import {
   Globe,
   KeyRound,
   Layers,
+  LayoutDashboard,
   ScrollText,
   ShieldAlert,
   Users,
@@ -20,6 +21,7 @@ import { AuditTab } from "@/components/dashboard/AuditTab";
 import { DomainsTab } from "@/components/dashboard/DomainsTab";
 import { FindingsTab } from "@/components/dashboard/FindingsTab";
 import { NotificationsTab } from "@/components/dashboard/NotificationsTab";
+import { OverviewTab } from "@/components/dashboard/OverviewTab";
 import { ScansTab } from "@/components/dashboard/ScansTab";
 import { TeamTab } from "@/components/dashboard/TeamTab";
 import { WorkspaceBar } from "@/components/dashboard/WorkspaceBar";
@@ -38,6 +40,7 @@ import type {
 } from "@/lib/types";
 
 type DashboardTabId =
+  | "overview"
   | "domains"
   | "assets"
   | "scans"
@@ -68,7 +71,7 @@ export function DashboardShell() {
   const [credentials, setCredentials] =
     useState<WorkspaceCredentials>(EMPTY_CREDS);
   const [hydrated, setHydrated] = useState(false);
-  const [activeTab, setActiveTab] = useState<DashboardTabId>("domains");
+  const [activeTab, setActiveTab] = useState<DashboardTabId>("overview");
   const [domains, setDomains] = useState<DomainRecord[]>([]);
   const [domainsLoading, setDomainsLoading] = useState(false);
   const [domainsError, setDomainsError] = useState<ApiError | Error | null>(
@@ -203,6 +206,11 @@ export function DashboardShell() {
     label: string;
     icon: typeof Globe;
   }[] = [
+    {
+      id: "overview",
+      label: dict.dashboard.tabOverview,
+      icon: LayoutDashboard,
+    },
     { id: "domains", label: dict.dashboard.tabDomains, icon: Globe },
     { id: "assets", label: dict.dashboard.tabAssets, icon: Layers },
     { id: "scans", label: dict.dashboard.tabScans, icon: FileText },
@@ -279,6 +287,11 @@ export function DashboardShell() {
             {dict.dashboard.connectPrompt}
           </p>
         </div>
+      ) : activeTab === "overview" ? (
+        <OverviewTab
+          credentials={credentials}
+          onNavigateTab={(tab) => setActiveTab(tab)}
+        />
       ) : activeTab === "domains" ? (
         <DomainsTab
           credentials={credentials}

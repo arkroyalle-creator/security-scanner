@@ -24,6 +24,7 @@ import type {
   NotificationChannelRecord,
   OrgMemberItem,
   OrgMemberListResponse,
+  OrgOverviewResponse,
   OrgSettingsRecord,
   OrgUsageResponse,
   ProblemDetail,
@@ -619,6 +620,17 @@ export async function getOrgUsage(
   return requestJson<OrgUsageResponse>(`/api/v1/orgs/${orgId}/usage`, {
     creds,
   });
+}
+
+export async function getOrgOverview(
+  orgId: string,
+  creds: WorkspaceCredentials,
+): Promise<OrgOverviewResponse> {
+  const cleanOrgId = encodeURIComponent(orgId.trim());
+  return requestJson<OrgOverviewResponse>(
+    `/api/v1/orgs/${cleanOrgId}/overview`,
+    { creds },
+  );
 }
 
 // ---------------------------------------------------------------------------

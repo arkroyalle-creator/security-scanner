@@ -497,3 +497,75 @@ export interface OrgMemberListResponse {
 }
 
 export type FindingExportFormat = "csv" | "json";
+
+export type ExpiringCategory =
+  | "tls_certificate"
+  | "domain_verification"
+  | "risk_acceptance";
+
+export type ExpiringUrgency = "critical" | "warning";
+
+export interface PostureSummary {
+  average_security_score: number | null;
+  grade: string | null;
+  total_domains: number;
+  verified_domains: number;
+  active_assets: number;
+  open_critical: number;
+  open_high: number;
+  open_medium: number;
+  open_low: number;
+  open_info: number;
+  total_open_findings: number;
+  accepted_risk_count: number;
+  false_positive_count: number;
+}
+
+export interface MttrMetrics {
+  resolved_count: number;
+  mttr_hours: number | null;
+  mttr_by_severity: Record<string, number | null>;
+}
+
+export interface ExpiringAlertItem {
+  category: ExpiringCategory;
+  resource_id: string;
+  label: string;
+  expires_at: string;
+  days_remaining: number;
+  urgency: ExpiringUrgency;
+}
+
+export interface DomainPostureItem {
+  domain_id: string;
+  hostname: string;
+  is_verified: boolean;
+  last_security_score: number | null;
+  open_critical: number;
+  open_high: number;
+  open_total: number;
+  last_scan_at: string | null;
+  next_scan_at: string | null;
+}
+
+export interface RecentScanItem {
+  scan_id: string;
+  domain_id: string;
+  hostname: string;
+  status: string;
+  trigger_type: string;
+  security_score: number | null;
+  score_delta: number | null;
+  created_at: string;
+  completed_at: string | null;
+}
+
+export interface OrgOverviewResponse {
+  organization_id: string;
+  generated_at: string;
+  posture: PostureSummary;
+  mttr: MttrMetrics;
+  expiring_soon: ExpiringAlertItem[];
+  domains: DomainPostureItem[];
+  recent_scans: RecentScanItem[];
+}
