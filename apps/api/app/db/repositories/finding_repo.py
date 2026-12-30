@@ -112,8 +112,10 @@ async def update_finding_status(
     new_status: str,
     actor_user_id: UUID | None,
     note: str | None = None,
+    suppression_reason: str | None = None,
+    risk_accepted_until: datetime | None = None,
 ) -> tuple[Finding, FindingEvent] | None:
-    """Row-lock finding, update status, and append a FindingEvent(status_changed)."""
+    """Row-lock finding, update status/suppression/expiry, and append FindingEvent."""
     stmt = (
         select(Finding)
         .where(
@@ -134,7 +136,28 @@ async def update_finding_status(
     elif previous_status == "fixed" and new_status != "fixed":
         finding.resolved_at = None
 
-    sanitized_note = redact_text(note.strip(), max_length=1000) if note and note.strip() else None
+    raw_note = note if (note and note.strip()) else suppression_reason
+    sanitized_note = (
+        redact_text(raw_note.strip(), max_length=1000)
+        if raw_note and raw_note.strip()
+        else None
+    )
+    sanitized_reason = (
+        redact_text(suppression_reason.strip(), max_length=500)
+        if suppression_reason and suppression_reason.strip()
+        else None
+    )
+
+    if new_status == "accepted_risk":
+        finding.risk_accepted_until = risk_accepted_until
+        finding.suppression_reason = sanitized_reason
+    elif new_status == "false_positive":
+        finding.risk_accepted_until = None
+        finding.suppression_reason = sanitized_reason
+    else:
+        finding.risk_accepted_until = None
+        finding.suppression_reason = None
+
     event = FindingEvent(
         organization_id=organization_id,
         finding_id=finding.id,
@@ -150,3 +173,79 @@ async def update_finding_status(
     await session.refresh(finding)
     await session.refresh(event)
     return (finding, event)
+
+
+async def bulk_update_finding_statuses(
+    session: AsyncSession,
+    organization_id: UUID,
+    finding_ids: list[UUID],
+    *,
+    new_status: str,
+    actor_user_id: UUID | None,
+    suppression_reason: str | None = None,
+    risk_accepted_until: datetime | None = None,
+) -> list[Finding] | None:
+    """Atomically lock and update all finding_ids for organization_id (all-or-nothing)."""
+    if not finding_ids:
+        return []
+
+    stmt = (
+        select(Finding)
+        .where(
+            Finding.organization_id == organization_id,
+            Finding.id.in_(finding_ids),
+        )
+        .with_for_update()
+    )
+    found = list((await session.execute(stmt)).scalars().all())
+    if len(found) != len(finding_ids):
+        return None
+
+    by_id = {item.id: item for item in found}
+    ordered = [by_id[fid] for fid in finding_ids]
+
+    now_utc = datetime.now(UTC)
+    sanitized_reason = (
+        redact_text(suppression_reason.strip(), max_length=500)
+        if suppression_reason and suppression_reason.strip()
+        else None
+    )
+    target_expiry = risk_accepted_until if new_status == "accepted_risk" else None
+    target_reason = (
+        sanitized_reason if new_status in ("accepted_risk", "false_positive") else None
+    )
+
+    for finding in ordered:
+        previous_status = finding.status
+        previous_expiry = finding.risk_accepted_until
+        status_or_expiry_changed = (
+            previous_status != new_status
+            or previous_expiry != target_expiry
+            or finding.suppression_reason != target_reason
+        )
+
+        finding.status = new_status
+        if new_status == "fixed":
+            finding.resolved_at = now_utc
+        elif previous_status == "fixed" and new_status != "fixed":
+            finding.resolved_at = None
+
+        finding.risk_accepted_until = target_expiry
+        finding.suppression_reason = target_reason
+
+        if status_or_expiry_changed:
+            session.add(
+                FindingEvent(
+                    organization_id=organization_id,
+                    finding_id=finding.id,
+                    scan_job_id=finding.last_scan_id,
+                    event_type="status_changed",
+                    actor_user_id=actor_user_id,
+                    previous_status=previous_status,
+                    new_status=new_status,
+                    note=sanitized_reason,
+                )
+            )
+
+    await session.flush()
+    return ordered

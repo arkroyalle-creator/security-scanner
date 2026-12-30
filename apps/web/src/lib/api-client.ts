@@ -4,6 +4,8 @@ import type {
   ApiKeyListResponse,
   AssetInventoryResponse,
   AuditLogListResponse,
+  BulkFindingTriageRequest,
+  BulkFindingTriageResponse,
   ChannelType,
   DomainCreateResponse,
   DomainFindingsListResponse,
@@ -460,8 +462,16 @@ export async function triageFinding(
   findingId: string,
   status: TriageableFindingStatus,
   note?: string,
+  options?: {
+    reason?: string | null;
+    risk_accepted_until?: string | null;
+  },
 ): Promise<FindingTriageResponse> {
   const orgId = encodeURIComponent(creds.organizationId.trim());
+  const cleanNote = note?.trim() ? note.trim() : null;
+  const cleanReason = options?.reason?.trim()
+    ? options.reason.trim()
+    : cleanNote;
   return requestJson<FindingTriageResponse>(
     `/api/v1/orgs/${orgId}/findings/${encodeURIComponent(findingId)}`,
     {
@@ -469,8 +479,48 @@ export async function triageFinding(
       creds,
       body: {
         status,
-        note: note?.trim() ? note.trim() : null,
+        note: cleanNote,
+        reason: cleanReason,
+        risk_accepted_until: options?.risk_accepted_until ?? null,
       },
+    },
+  );
+}
+
+export async function updateFindingStatus(
+  creds: WorkspaceCredentials,
+  findingId: string,
+  payload: {
+    status: TriageableFindingStatus;
+    reason?: string | null;
+    note?: string | null;
+    risk_accepted_until?: string | null;
+  },
+): Promise<FindingTriageResponse> {
+  return triageFinding(
+    creds,
+    findingId,
+    payload.status,
+    payload.note ?? undefined,
+    {
+      reason: payload.reason ?? null,
+      risk_accepted_until: payload.risk_accepted_until ?? null,
+    },
+  );
+}
+
+export async function bulkTriageFindings(
+  orgId: string,
+  payload: BulkFindingTriageRequest,
+  creds: WorkspaceCredentials,
+): Promise<BulkFindingTriageResponse> {
+  const cleanOrgId = encodeURIComponent(orgId.trim());
+  return requestJson<BulkFindingTriageResponse>(
+    `/api/v1/orgs/${cleanOrgId}/findings/bulk-triage`,
+    {
+      method: "POST",
+      creds,
+      body: payload,
     },
   );
 }

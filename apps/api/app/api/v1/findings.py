@@ -8,6 +8,8 @@ from fastapi import APIRouter, Depends, Query, Request, Response, status
 
 from app.core.auth import AuthContext, require_org_role, require_org_role_or_api_key
 from app.schemas.finding import (
+    BulkFindingTriageRequest,
+    BulkFindingTriageResponse,
     DomainFindingsListResponse,
     FindingDetailResponse,
     FindingEventResponse,
@@ -105,6 +107,36 @@ async def export_domain_findings(
     )
 
 
+@router.post(
+    "/findings/bulk-triage",
+    response_model=BulkFindingTriageResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def bulk_triage_findings(
+    payload: BulkFindingTriageRequest,
+    request: Request,
+    auth: Annotated[AuthContext, Depends(require_org_role(_ADMIN_ROLES))],
+    service: Annotated[FindingService, Depends(get_finding_service)],
+) -> BulkFindingTriageResponse:
+    """Atomically triage multiple findings with all-or-nothing isolation and audit logging."""
+    updated_ids, suppression_reason, risk_accepted_until = await service.bulk_triage_findings(
+        auth,
+        finding_ids=payload.finding_ids,
+        new_status=payload.status,
+        reason=payload.reason,
+        note=payload.note,
+        risk_accepted_until=payload.risk_accepted_until,
+        ip_address=_extract_client_ip(request),
+    )
+    return BulkFindingTriageResponse(
+        updated_count=len(updated_ids),
+        status=payload.status,
+        risk_accepted_until=risk_accepted_until,
+        suppression_reason=suppression_reason,
+        finding_ids=updated_ids,
+    )
+
+
 @router.get(
     "/findings/{finding_id}",
     response_model=FindingDetailResponse,
@@ -141,6 +173,8 @@ async def get_finding_detail(
         first_seen_at=finding.first_seen_at,
         last_seen_at=finding.last_seen_at,
         resolved_at=finding.resolved_at,
+        risk_accepted_until=finding.risk_accepted_until,
+        suppression_reason=finding.suppression_reason,
         events=[FindingEventResponse.model_validate(ev) for ev in events],
     )
 
@@ -163,6 +197,8 @@ async def triage_finding(
         finding_id,
         new_status=payload.status,
         note=payload.note,
+        reason=payload.reason,
+        risk_accepted_until=payload.risk_accepted_until,
         ip_address=_extract_client_ip(request),
     )
     return FindingTriageResponse(

@@ -11,10 +11,16 @@ from uuid import UUID
 
 from redis.exceptions import RedisError
 from sqlalchemy import func, select, update
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession, async_sessionmaker
 
 from scanner_worker.config import WorkerSettingsConfig, get_worker_settings
-from scanner_worker.db import domains_table, organizations_table, scan_jobs_table
+from scanner_worker.db import (
+    domains_table,
+    finding_events_table,
+    findings_table,
+    organizations_table,
+    scan_jobs_table,
+)
 from scanner_worker.logging import get_logger
 
 logger = get_logger(__name__)
@@ -53,9 +59,82 @@ class SchedulerTickStats:
     skipped_expired: int = 0
     skipped_active: int = 0
     skipped_quota: int = 0
+    reopened_expired_risks: int = 0
     locked_out: bool = False
     circuit_breaker_open: bool = False
     scanned_candidates: int = 0
+
+
+async def reopen_expired_risk_acceptances(
+    conn: AsyncSession | AsyncConnection,
+    *,
+    now: datetime | None = None,
+    organization_id: UUID | None = None,
+    domain_id: UUID | None = None,
+    scan_job_id: UUID | None = None,
+) -> int:
+    """Transition expired accepted_risk findings back to open and log reopened events."""
+    now_utc = now.astimezone(UTC) if now is not None else datetime.now(UTC)
+
+    stmt = (
+        select(
+            findings_table.c.id,
+            findings_table.c.organization_id,
+            findings_table.c.domain_id,
+            findings_table.c.risk_accepted_until,
+        )
+        .where(
+            findings_table.c.status == "accepted_risk",
+            findings_table.c.risk_accepted_until.is_not(None),
+            findings_table.c.risk_accepted_until <= now_utc,
+        )
+        .with_for_update(skip_locked=True)
+    )
+    if organization_id is not None:
+        stmt = stmt.where(findings_table.c.organization_id == organization_id)
+    if domain_id is not None:
+        stmt = stmt.where(findings_table.c.domain_id == domain_id)
+
+    expired_rows = (await conn.execute(stmt)).all()
+    if not expired_rows:
+        return 0
+
+    for row in expired_rows:
+        finding_id: UUID = row.id
+        org_id: UUID = row.organization_id
+        expired_at: datetime | None = row.risk_accepted_until
+        expiry_label = expired_at.isoformat() if expired_at is not None else now_utc.isoformat()
+
+        await conn.execute(
+            update(findings_table)
+            .where(
+                findings_table.c.organization_id == org_id,
+                findings_table.c.id == finding_id,
+            )
+            .values(
+                status="open",
+                risk_accepted_until=None,
+                last_seen_at=now_utc,
+            )
+        )
+        await conn.execute(
+            finding_events_table.insert().values(
+                id=uuid.uuid4(),
+                organization_id=org_id,
+                finding_id=finding_id,
+                scan_job_id=scan_job_id,
+                event_type="reopened",
+                actor_user_id=None,
+                previous_status="accepted_risk",
+                new_status="open",
+                note=f"risk_acceptance_expired (expired_at={expiry_label})",
+                created_at=now_utc,
+            )
+        )
+
+    reopened_count = len(expired_rows)
+    logger.info("risk_acceptances_expired_reopened", count=reopened_count)
+    return reopened_count
 
 
 def compute_next_scan_at(
@@ -237,8 +316,13 @@ async def dispatch_due_scheduled_scans(
         skipped_active = 0
         skipped_quota = 0
         scanned_candidates = 0
+        reopened_expired_risks = 0
 
         async with session_factory() as session:
+            reopened_expired_risks = await reopen_expired_risk_acceptances(
+                session,
+                now=now_utc,
+            )
             candidate_rows = (
                 await session.execute(
                     select(
@@ -400,6 +484,7 @@ async def dispatch_due_scheduled_scans(
             skipped_expired=skipped_expired,
             skipped_active=skipped_active,
             skipped_quota=skipped_quota,
+            reopened_expired_risks=reopened_expired_risks,
             scanned_candidates=scanned_candidates,
         )
         return SchedulerTickStats(
@@ -407,6 +492,7 @@ async def dispatch_due_scheduled_scans(
             skipped_expired=skipped_expired,
             skipped_active=skipped_active,
             skipped_quota=skipped_quota,
+            reopened_expired_risks=reopened_expired_risks,
             scanned_candidates=scanned_candidates,
         )
     finally:

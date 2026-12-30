@@ -47,6 +47,7 @@ from app.services.exceptions import (
     ReportNotFoundError,
     ScanNotFoundError,
     ScanStateConflictError,
+    ValidationRuleError,
 )
 
 logger = get_logger(__name__)
@@ -497,6 +498,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             detail=str(exc),
         )
 
+    async def validation_rule_handler(request: Request, exc: Exception) -> JSONResponse:
+        return _problem_response(
+            request,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            problem_type="urn:secscan:error:validation-error",
+            title="Validation Error",
+            detail=str(exc),
+        )
+
     async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
         logger.exception("unhandled_exception", error_type=type(exc).__name__)
         return _problem_response(
@@ -538,6 +548,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_exception_handler(ForbiddenError, forbidden_error_handler)
     app.add_exception_handler(ConflictError, conflict_error_handler)
     app.add_exception_handler(DomainVerificationFailedError, verification_failed_handler)
+    app.add_exception_handler(ValidationRuleError, validation_rule_handler)
     app.add_exception_handler(Exception, unhandled_exception_handler)
 
     app.include_router(health_router)

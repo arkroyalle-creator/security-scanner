@@ -133,6 +133,8 @@ findings_table = Table(
     Column("first_seen_at", DateTime(timezone=True), nullable=False),
     Column("last_seen_at", DateTime(timezone=True), nullable=False),
     Column("resolved_at", DateTime(timezone=True), nullable=True),
+    Column("risk_accepted_until", DateTime(timezone=True), nullable=True),
+    Column("suppression_reason", Text, nullable=True),
 )
 
 finding_events_table = Table(

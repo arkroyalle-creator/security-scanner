@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from scanner_worker.contracts import DiscoveredAsset, UnifiedFinding
 from scanner_worker.db import assets_table, finding_events_table, findings_table
 from scanner_worker.guardrails import redact_dict
+from scanner_worker.scheduler import reopen_expired_risk_acceptances
 
 _PRESERVED_ACTIVE_STATUSES = frozenset({"open", "acknowledged", "false_positive", "accepted_risk"})
 
@@ -88,6 +89,15 @@ async def persist_scan_results(
         if fp not in incoming_by_fp:
             incoming_by_fp[fp] = finding
 
+    # 2b. Reopen any expired risk acceptances on this domain before computing diffs
+    reopened_expired_count = await reopen_expired_risk_acceptances(
+        session,
+        now=now,
+        organization_id=organization_id,
+        domain_id=domain_id,
+        scan_job_id=scan_job_id,
+    )
+
     # 3. Load existing findings for (organization_id, domain_id)
     existing_rows = (
         await session.execute(
@@ -106,7 +116,7 @@ async def persist_scan_results(
     }
 
     detected_count = 0
-    reopened_count = 0
+    reopened_count = reopened_expired_count
     persisting_count = 0
     resolved_count = 0
 

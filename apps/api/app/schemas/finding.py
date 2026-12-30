@@ -1,10 +1,10 @@
-"""Pydantic v2 DTOs for Findings browsing, timeline events, and human triage workflow."""
+"""Pydantic v2 DTOs for Findings browsing, timeline events, single & bulk triage workflow."""
 
 from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.schemas.scan import FindingResponse
 
@@ -48,6 +48,8 @@ class FindingTriageRequest(BaseModel):
 
     status: TriageableFindingStatus
     note: str | None = Field(default=None, max_length=1000)
+    reason: str | None = Field(default=None, max_length=500)
+    risk_accepted_until: datetime | None = None
 
 
 class FindingTriageResponse(BaseModel):
@@ -55,3 +57,34 @@ class FindingTriageResponse(BaseModel):
 
     finding: FindingResponse
     event: FindingEventResponse
+
+
+class BulkFindingTriageRequest(BaseModel):
+    """Request body for POST /api/v1/orgs/{org_id}/findings/bulk-triage."""
+
+    finding_ids: list[UUID] = Field(..., min_length=1, max_length=100)
+    status: TriageableFindingStatus
+    reason: str | None = Field(default=None, max_length=500)
+    note: str | None = Field(default=None, max_length=1000)
+    risk_accepted_until: datetime | None = None
+
+    @field_validator("finding_ids")
+    @classmethod
+    def _deduplicate_preserving_order(cls, values: list[UUID]) -> list[UUID]:
+        seen: set[UUID] = set()
+        unique: list[UUID] = []
+        for item in values:
+            if item not in seen:
+                seen.add(item)
+                unique.append(item)
+        return unique
+
+
+class BulkFindingTriageResponse(BaseModel):
+    """Response body summarizing an atomic multi-finding triage operation."""
+
+    updated_count: int
+    status: str
+    risk_accepted_until: datetime | None
+    suppression_reason: str | None
+    finding_ids: list[UUID]

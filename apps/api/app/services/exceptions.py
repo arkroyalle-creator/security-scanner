@@ -74,6 +74,10 @@ class ConflictError(Exception):
     """Raised when a state or uniqueness/capacity constraint prevents an operation (409)."""
 
 
+class ValidationRuleError(Exception):
+    """Raised when domain-level business validation rules fail (RFC 7807 422)."""
+
+
 class PassiveCheckTimeoutError(Exception):
     """Raised when the passive public security check exceeds its wall-clock budget (504)."""
 

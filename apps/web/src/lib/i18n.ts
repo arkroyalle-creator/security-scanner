@@ -244,6 +244,26 @@ export interface Dictionary {
     exporting: string;
     exportError: string;
   };
+  findingsTriage: {
+    selectAll: string;
+    selectedSuffix: string;
+    clearSelection: string;
+    targetStatus: string;
+    expiryLabel: string;
+    expiry30d: string;
+    expiry90d: string;
+    expiry180d: string;
+    expiryNone: string;
+    reasonLabel: string;
+    reasonPlaceholder: string;
+    reasonRequiredError: string;
+    applyPrefix: string;
+    applySuffix: string;
+    applying: string;
+    riskAcceptedUntilPrefix: string;
+    expiringSoonBadge: string;
+    suppressionReasonLabel: string;
+  };
   team: {
     title: string;
     subtitle: string;
@@ -582,6 +602,28 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
       exportJson: "Export JSON",
       exporting: "Exporting...",
       exportError: "Failed to export findings.",
+    },
+    findingsTriage: {
+      selectAll: "Select all",
+      selectedSuffix: "selected",
+      clearSelection: "Clear",
+      targetStatus: "Target status",
+      expiryLabel: "Risk expiry",
+      expiry30d: "30 days",
+      expiry90d: "90 days",
+      expiry180d: "180 days",
+      expiryNone: "No expiry",
+      reasonLabel: "Reason (required)",
+      reasonPlaceholder:
+        "Justification for risk acceptance or false positive (min 3 chars)",
+      reasonRequiredError:
+        "Please provide a reason of at least 3 characters for Accepted Risk or False Positive.",
+      applyPrefix: "Apply to",
+      applySuffix: "Findings",
+      applying: "Applying...",
+      riskAcceptedUntilPrefix: "Risk accepted until",
+      expiringSoonBadge: "Expiring soon",
+      suppressionReasonLabel: "Suppression Reason",
     },
     team: {
       title: "Team Members & RBAC",
@@ -923,6 +965,28 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
       exportJson: "هەناردەکردنی JSON",
       exporting: "هەناردە دەکرێت...",
       exportError: "هەناردەکردنی دۆزراوەکان سەرکەوتوو نەبوو.",
+    },
+    findingsTriage: {
+      selectAll: "هەڵبژاردنی هەمووی",
+      selectedSuffix: "هەڵبژێردراو",
+      clearSelection: "لابردن",
+      targetStatus: "دۆخی ئامانج",
+      expiryLabel: "ماوەی بەسەرچوونی قبووڵکردن",
+      expiry30d: "٣٠ ڕۆژ",
+      expiry90d: "٩٠ ڕۆژ",
+      expiry180d: "١٨٠ ڕۆژ",
+      expiryNone: "بێ بەسەرچوون",
+      reasonLabel: "هۆکار (پێویستە)",
+      reasonPlaceholder:
+        "هۆکاری قبووڵکردنی مەترسی یان ئەنجامی هەڵە بنووسە (لانیکەم ٣ پیت)",
+      reasonRequiredError:
+        "تکایە هۆکارێک بە لانیکەم ٣ پیت بنووسە بۆ قبووڵکردنی مەترسی یان ئەنجامی هەڵە.",
+      applyPrefix: "جێبەجێکردن لەسەر",
+      applySuffix: "دۆزراوە",
+      applying: "جێبەجێ دەکرێت...",
+      riskAcceptedUntilPrefix: "قبووڵکردنی مەترسی هەتا",
+      expiringSoonBadge: "بەم زووانە بەسەر دەچێت",
+      suppressionReasonLabel: "هۆکاری پەسەندکردن",
     },
     team: {
       title: "ئەندامانی تیم و دەسەڵاتەکان (RBAC)",

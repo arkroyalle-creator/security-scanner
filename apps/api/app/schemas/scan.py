@@ -80,6 +80,8 @@ class FindingResponse(BaseModel):
     first_seen_at: datetime
     last_seen_at: datetime
     resolved_at: datetime | None
+    risk_accepted_until: datetime | None = None
+    suppression_reason: str | None = None
 
 
 class ScanFindingsResponse(BaseModel):

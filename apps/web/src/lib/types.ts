@@ -239,6 +239,23 @@ export interface FindingRecord {
   first_seen_at: string;
   last_seen_at: string;
   resolved_at: string | null;
+  risk_accepted_until?: string | null;
+  suppression_reason?: string | null;
+}
+
+export interface BulkFindingTriageRequest {
+  finding_ids: string[];
+  status: TriageableFindingStatus;
+  reason?: string | null;
+  risk_accepted_until?: string | null;
+}
+
+export interface BulkFindingTriageResponse {
+  updated_count: number;
+  status: string;
+  risk_accepted_until: string | null;
+  suppression_reason: string | null;
+  finding_ids: string[];
 }
 
 export interface DomainFindingsListResponse {

@@ -3,12 +3,14 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import {
   Bot,
+  CalendarClock,
   Check,
   Code2,
   Copy,
   Download,
   FileJson2,
   History,
+  Layers,
   Loader2,
   RefreshCw,
   ShieldAlert,
@@ -21,10 +23,11 @@ import { SeverityBadge } from "@/components/SeverityBadge";
 import { StatusBadge } from "@/components/StatusBadge";
 import {
   ApiError,
+  bulkTriageFindings,
   exportDomainFindings,
   getFindingDetail,
   listDomainFindings,
-  triageFinding,
+  updateFindingStatus,
 } from "@/lib/api-client";
 import type {
   DomainRecord,
@@ -36,6 +39,20 @@ import type {
   TriageableFindingStatus,
   WorkspaceCredentials,
 } from "@/lib/types";
+
+type ExpiryPreset = "30" | "90" | "180" | "none";
+
+function computeExpiryIso(preset: ExpiryPreset): string | null {
+  if (preset === "none") return null;
+  const days = Number(preset);
+  return new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString();
+}
+
+function daysUntilIso(iso: string | null | undefined): number | null {
+  if (!iso) return null;
+  const ms = new Date(iso).getTime() - Date.now();
+  return Math.ceil(ms / (24 * 60 * 60 * 1000));
+}
 
 interface FindingsTabProps {
   credentials: WorkspaceCredentials;
@@ -63,8 +80,24 @@ export function FindingsTab({ credentials, domains }: FindingsTabProps) {
   const [triageStatus, setTriageStatus] =
     useState<TriageableFindingStatus>("acknowledged");
   const [triageNote, setTriageNote] = useState("");
+  const [triageExpiryPreset, setTriageExpiryPreset] =
+    useState<ExpiryPreset>("90");
+  const [triageValidationError, setTriageValidationError] = useState<
+    string | null
+  >(null);
   const [savingTriage, setSavingTriage] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
+
+  // Bulk Selection & Action Toolbar state
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [bulkStatus, setBulkStatus] =
+    useState<TriageableFindingStatus>("acknowledged");
+  const [bulkExpiryPreset, setBulkExpiryPreset] = useState<ExpiryPreset>("90");
+  const [bulkReason, setBulkReason] = useState("");
+  const [bulkValidationError, setBulkValidationError] = useState<string | null>(
+    null,
+  );
+  const [bulkSubmitting, setBulkSubmitting] = useState(false);
 
   useEffect(() => {
     if (!selectedDomainId && domains[0]) {
@@ -95,12 +128,78 @@ export function FindingsTab({ credentials, domains }: FindingsTabProps) {
   }, [credentials, selectedDomainId, severityFilter, statusFilter]);
 
   useEffect(() => {
+    setSelectedIds(new Set());
     void fetchFindings();
   }, [fetchFindings]);
+
+  const allSelected =
+    findings.length > 0 && findings.every((f) => selectedIds.has(f.id));
+
+  function toggleSelectAll() {
+    if (allSelected) {
+      setSelectedIds(new Set());
+    } else {
+      setSelectedIds(new Set(findings.map((f) => f.id)));
+    }
+  }
+
+  function toggleSelectOne(findingId: string) {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(findingId)) {
+        next.delete(findingId);
+      } else {
+        next.add(findingId);
+      }
+      return next;
+    });
+  }
+
+  async function handleBulkSubmit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (selectedIds.size === 0) return;
+
+    const needsReason =
+      bulkStatus === "accepted_risk" || bulkStatus === "false_positive";
+    const trimmedReason = bulkReason.trim();
+    if (needsReason && trimmedReason.length < 3) {
+      setBulkValidationError(dict.findingsTriage.reasonRequiredError);
+      return;
+    }
+
+    setBulkSubmitting(true);
+    setBulkValidationError(null);
+    setError(null);
+    try {
+      await bulkTriageFindings(
+        credentials.organizationId,
+        {
+          finding_ids: Array.from(selectedIds),
+          status: bulkStatus,
+          reason: trimmedReason || null,
+          risk_accepted_until:
+            bulkStatus === "accepted_risk"
+              ? computeExpiryIso(bulkExpiryPreset)
+              : null,
+        },
+        credentials,
+      );
+      setSelectedIds(new Set());
+      setBulkReason("");
+      await fetchFindings();
+    } catch (err) {
+      setError(
+        err instanceof Error ? err : new Error("Bulk triage update failed."),
+      );
+    } finally {
+      setBulkSubmitting(false);
+    }
+  }
 
   async function openFindingDrawer(findingId: string) {
     setDrawerLoading(true);
     setDrawerError(null);
+    setTriageValidationError(null);
     try {
       const detail = await getFindingDetail(credentials, findingId);
       setActiveFinding(detail);
@@ -115,7 +214,8 @@ export function FindingsTab({ credentials, domains }: FindingsTabProps) {
       } else {
         setTriageStatus("open");
       }
-      setTriageNote("");
+      setTriageNote(detail.suppression_reason ?? "");
+      setTriageExpiryPreset(detail.risk_accepted_until ? "90" : "none");
     } catch (err) {
       setDrawerError(
         err instanceof Error ? err : new Error("Failed to load finding detail."),
@@ -128,18 +228,31 @@ export function FindingsTab({ credentials, domains }: FindingsTabProps) {
   async function handleTriageSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!activeFinding) return;
+
+    const needsReason =
+      triageStatus === "accepted_risk" || triageStatus === "false_positive";
+    const trimmed = triageNote.trim();
+    if (needsReason && trimmed.length < 3) {
+      setTriageValidationError(dict.findingsTriage.reasonRequiredError);
+      return;
+    }
+
     setSavingTriage(true);
     setDrawerError(null);
+    setTriageValidationError(null);
     try {
-      await triageFinding(
-        credentials,
-        activeFinding.id,
-        triageStatus,
-        triageNote,
-      );
+      await updateFindingStatus(credentials, activeFinding.id, {
+        status: triageStatus,
+        reason: trimmed || null,
+        note: trimmed || null,
+        risk_accepted_until:
+          triageStatus === "accepted_risk"
+            ? computeExpiryIso(triageExpiryPreset)
+            : null,
+      });
       const refreshed = await getFindingDetail(credentials, activeFinding.id);
       setActiveFinding(refreshed);
-      setTriageNote("");
+      setTriageNote(refreshed.suppression_reason ?? "");
       await fetchFindings();
     } catch (err) {
       setDrawerError(
@@ -196,6 +309,17 @@ export function FindingsTab({ credentials, domains }: FindingsTabProps) {
       {/* Filter Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-[#0B1120]/95 p-4">
         <div className="flex flex-wrap items-center gap-2.5">
+          {findings.length > 0 && (
+            <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-800 bg-slate-950/80 px-2.5 py-1.5 text-xs font-medium text-slate-300 hover:border-slate-700">
+              <input
+                type="checkbox"
+                checked={allSelected}
+                onChange={toggleSelectAll}
+                className="h-3.5 w-3.5 rounded border-slate-600 bg-slate-900 text-emerald-500 focus:ring-emerald-500/40"
+              />
+              <span>{dict.findingsTriage.selectAll}</span>
+            </label>
+          )}
           <select
             value={selectedDomainId}
             onChange={(e) => setSelectedDomainId(e.target.value)}
@@ -299,6 +423,106 @@ export function FindingsTab({ credentials, domains }: FindingsTabProps) {
 
       {error && <ErrorBanner error={error} onDismiss={() => setError(null)} />}
 
+      {/* Sticky Bulk Triage Action Toolbar */}
+      {selectedIds.size > 0 && (
+        <form
+          onSubmit={handleBulkSubmit}
+          className="sticky top-18 z-30 space-y-3 rounded-2xl border border-emerald-500/40 bg-[#0B1120]/95 p-4 shadow-xl backdrop-blur-md"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-3 py-1 text-xs font-semibold text-emerald-200">
+                <Layers className="h-3.5 w-3.5" />
+                <span>
+                  {selectedIds.size} {dict.findingsTriage.selectedSuffix}
+                </span>
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedIds(new Set());
+                  setBulkValidationError(null);
+                }}
+                className="text-xs font-medium text-slate-400 hover:text-slate-200"
+              >
+                {dict.findingsTriage.clearSelection}
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={bulkStatus}
+                onChange={(e) => {
+                  setBulkStatus(e.target.value as TriageableFindingStatus);
+                  setBulkValidationError(null);
+                }}
+                aria-label={dict.findingsTriage.targetStatus}
+                className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-slate-100 focus:border-emerald-500/70 focus:outline-none"
+              >
+                <option value="open">Open</option>
+                <option value="acknowledged">Acknowledged</option>
+                <option value="accepted_risk">Accepted Risk</option>
+                <option value="false_positive">False Positive</option>
+              </select>
+
+              {bulkStatus === "accepted_risk" && (
+                <select
+                  value={bulkExpiryPreset}
+                  onChange={(e) =>
+                    setBulkExpiryPreset(e.target.value as ExpiryPreset)
+                  }
+                  aria-label={dict.findingsTriage.expiryLabel}
+                  className="rounded-lg border border-amber-500/40 bg-slate-950 px-3 py-1.5 text-xs text-amber-200 focus:border-amber-400 focus:outline-none"
+                >
+                  <option value="30">{dict.findingsTriage.expiry30d}</option>
+                  <option value="90">{dict.findingsTriage.expiry90d}</option>
+                  <option value="180">{dict.findingsTriage.expiry180d}</option>
+                  <option value="none">{dict.findingsTriage.expiryNone}</option>
+                </select>
+              )}
+
+              <button
+                type="submit"
+                disabled={bulkSubmitting}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 transition-colors hover:bg-emerald-400 disabled:opacity-50"
+              >
+                {bulkSubmitting && (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                )}
+                <span>
+                  {bulkSubmitting
+                    ? dict.findingsTriage.applying
+                    : `${dict.findingsTriage.applyPrefix} ${selectedIds.size} ${dict.findingsTriage.applySuffix}`}
+                </span>
+              </button>
+            </div>
+          </div>
+
+          {(bulkStatus === "accepted_risk" ||
+            bulkStatus === "false_positive") && (
+            <div>
+              <input
+                type="text"
+                value={bulkReason}
+                onChange={(e) => {
+                  setBulkReason(e.target.value);
+                  setBulkValidationError(null);
+                }}
+                placeholder={dict.findingsTriage.reasonPlaceholder}
+                aria-label={dict.findingsTriage.reasonLabel}
+                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:border-emerald-500/70 focus:outline-none"
+              />
+            </div>
+          )}
+
+          {bulkValidationError && (
+            <p className="text-xs font-medium text-rose-400">
+              {bulkValidationError}
+            </p>
+          )}
+        </form>
+      )}
+
       {/* Findings List */}
       {loading && findings.length === 0 ? (
         <div className="h-44 animate-pulse rounded-2xl border border-slate-800 bg-slate-900/50" />
@@ -311,42 +535,82 @@ export function FindingsTab({ credentials, domains }: FindingsTabProps) {
         </div>
       ) : (
         <div className="space-y-2.5">
-          {findings.map((finding) => (
-            <button
-              key={finding.id}
-              type="button"
-              onClick={() => void openFindingDrawer(finding.id)}
-              className="flex w-full flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-[#0B1120]/95 p-4 text-start transition-all hover:border-cyan-500/40 hover:bg-slate-900/80"
-            >
-              <div className="min-w-0 flex-1 space-y-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <SeverityBadge severity={finding.severity} />
-                  <StatusBadge status={finding.status} />
-                  {finding.cwe_id && (
-                    <span className="rounded bg-slate-900 px-1.5 py-0.5 font-mono text-[11px] text-slate-400">
-                      {finding.cwe_id}
-                    </span>
-                  )}
-                  {finding.ai_triage && (
-                    <span className="inline-flex items-center gap-1 rounded-full border border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5 text-[10px] font-semibold text-cyan-300">
-                      <Bot className="h-3 w-3" />
-                      AI Triaged
-                    </span>
-                  )}
-                </div>
-                <p className="truncate text-sm font-semibold text-slate-100">
-                  {finding.title}
-                </p>
-                <p className="font-mono text-[11px] text-slate-500">
-                  {finding.plugin_id} · Last seen{" "}
-                  {new Date(finding.last_seen_at).toLocaleString()}
-                </p>
+          {findings.map((finding) => {
+            const isSelected = selectedIds.has(finding.id);
+            const expiryDays = daysUntilIso(finding.risk_accepted_until);
+            const expiringSoon = expiryDays !== null && expiryDays <= 7;
+
+            return (
+              <div
+                key={finding.id}
+                className={`flex w-full items-center gap-3 rounded-2xl border p-4 transition-all ${
+                  isSelected
+                    ? "border-emerald-500/50 bg-emerald-950/15"
+                    : "border-slate-800 bg-[#0B1120]/95 hover:border-cyan-500/40 hover:bg-slate-900/80"
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  checked={isSelected}
+                  onChange={() => toggleSelectOne(finding.id)}
+                  onClick={(e) => e.stopPropagation()}
+                  aria-label={`Select finding ${finding.title}`}
+                  className="h-4 w-4 shrink-0 cursor-pointer rounded border-slate-600 bg-slate-900 text-emerald-500 focus:ring-emerald-500/40"
+                />
+                <button
+                  type="button"
+                  onClick={() => void openFindingDrawer(finding.id)}
+                  className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-3 text-start"
+                >
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <SeverityBadge severity={finding.severity} />
+                      <StatusBadge status={finding.status} />
+                      {finding.cwe_id && (
+                        <span className="rounded bg-slate-900 px-1.5 py-0.5 font-mono text-[11px] text-slate-400">
+                          {finding.cwe_id}
+                        </span>
+                      )}
+                      {finding.ai_triage && (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5 text-[10px] font-semibold text-cyan-300">
+                          <Bot className="h-3 w-3" />
+                          AI Triaged
+                        </span>
+                      )}
+                      {finding.risk_accepted_until && (
+                        <span
+                          dir="ltr"
+                          className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10px] font-semibold ${
+                            expiringSoon
+                              ? "border-amber-500/50 bg-amber-500/15 text-amber-300"
+                              : "border-purple-500/30 bg-purple-500/10 text-purple-300"
+                          }`}
+                        >
+                          <CalendarClock className="h-3 w-3" />
+                          <span>
+                            Until{" "}
+                            {new Date(
+                              finding.risk_accepted_until,
+                            ).toLocaleDateString()}
+                          </span>
+                        </span>
+                      )}
+                    </div>
+                    <p className="truncate text-sm font-semibold text-slate-100">
+                      {finding.title}
+                    </p>
+                    <p className="font-mono text-[11px] text-slate-500">
+                      {finding.plugin_id} · Last seen{" "}
+                      {new Date(finding.last_seen_at).toLocaleString()}
+                    </p>
+                  </div>
+                  <span className="text-xs font-semibold text-cyan-400">
+                    Inspect &amp; Triage →
+                  </span>
+                </button>
               </div>
-              <span className="text-xs font-semibold text-cyan-400">
-                Inspect &amp; Triage →
-              </span>
-            </button>
-          ))}
+            );
+          })}
         </div>
       )}
 
@@ -533,6 +797,52 @@ export function FindingsTab({ credentials, domains }: FindingsTabProps) {
                     )}
                   </section>
 
+                  {/* Active Risk Acceptance / Suppression Details */}
+                  {(activeFinding.risk_accepted_until ||
+                    activeFinding.suppression_reason) && (
+                    <section
+                      className={`rounded-2xl border p-4 text-xs ${
+                        (daysUntilIso(activeFinding.risk_accepted_until) ?? 999) <=
+                        7
+                          ? "border-amber-500/40 bg-amber-950/20"
+                          : "border-purple-500/30 bg-purple-950/15"
+                      }`}
+                    >
+                      {activeFinding.risk_accepted_until && (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <CalendarClock className="h-4 w-4 text-amber-300" />
+                          <span className="font-semibold text-slate-200">
+                            {dict.findingsTriage.riskAcceptedUntilPrefix}:
+                          </span>
+                          <span
+                            dir="ltr"
+                            className="font-mono font-semibold text-amber-200"
+                          >
+                            {new Date(
+                              activeFinding.risk_accepted_until,
+                            ).toLocaleString()}
+                          </span>
+                          {(daysUntilIso(activeFinding.risk_accepted_until) ??
+                            999) <= 7 && (
+                            <span className="rounded-full border border-amber-500/50 bg-amber-500/20 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-200">
+                              {dict.findingsTriage.expiringSoonBadge}
+                            </span>
+                          )}
+                        </div>
+                      )}
+                      {activeFinding.suppression_reason && (
+                        <div className="mt-2">
+                          <span className="font-semibold text-slate-400">
+                            {dict.findingsTriage.suppressionReasonLabel}:{" "}
+                          </span>
+                          <span dir="auto" className="text-slate-200">
+                            {activeFinding.suppression_reason}
+                          </span>
+                        </div>
+                      )}
+                    </section>
+                  )}
+
                   {/* Human Triage Form (PATCH /findings/{id}) */}
                   <form
                     onSubmit={handleTriageSubmit}
@@ -544,11 +854,12 @@ export function FindingsTab({ credentials, domains }: FindingsTabProps) {
                     <div className="mt-3 grid gap-3 sm:grid-cols-3">
                       <select
                         value={triageStatus}
-                        onChange={(e) =>
+                        onChange={(e) => {
                           setTriageStatus(
                             e.target.value as TriageableFindingStatus,
-                          )
-                        }
+                          );
+                          setTriageValidationError(null);
+                        }}
                         aria-label="New triage status"
                         className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-100 focus:border-emerald-500/70 focus:outline-none"
                       >
@@ -557,14 +868,58 @@ export function FindingsTab({ credentials, domains }: FindingsTabProps) {
                         <option value="false_positive">False Positive</option>
                         <option value="accepted_risk">Accepted Risk</option>
                       </select>
+
+                      {triageStatus === "accepted_risk" && (
+                        <select
+                          value={triageExpiryPreset}
+                          onChange={(e) =>
+                            setTriageExpiryPreset(
+                              e.target.value as ExpiryPreset,
+                            )
+                          }
+                          aria-label={dict.findingsTriage.expiryLabel}
+                          className="rounded-lg border border-amber-500/40 bg-slate-900 px-3 py-2 text-xs text-amber-200 focus:border-amber-400 focus:outline-none"
+                        >
+                          <option value="30">
+                            {dict.findingsTriage.expiry30d}
+                          </option>
+                          <option value="90">
+                            {dict.findingsTriage.expiry90d}
+                          </option>
+                          <option value="180">
+                            {dict.findingsTriage.expiry180d}
+                          </option>
+                          <option value="none">
+                            {dict.findingsTriage.expiryNone}
+                          </option>
+                        </select>
+                      )}
+
                       <input
                         type="text"
                         value={triageNote}
-                        onChange={(e) => setTriageNote(e.target.value)}
-                        placeholder="Optional audit note (secrets auto-redacted)"
-                        className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:border-emerald-500/70 focus:outline-none sm:col-span-2"
+                        onChange={(e) => {
+                          setTriageNote(e.target.value);
+                          setTriageValidationError(null);
+                        }}
+                        placeholder={
+                          triageStatus === "accepted_risk" ||
+                          triageStatus === "false_positive"
+                            ? dict.findingsTriage.reasonPlaceholder
+                            : "Optional audit note (secrets auto-redacted)"
+                        }
+                        className={`rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:border-emerald-500/70 focus:outline-none ${
+                          triageStatus === "accepted_risk"
+                            ? "sm:col-span-1"
+                            : "sm:col-span-2"
+                        }`}
                       />
                     </div>
+                    {triageValidationError && (
+                      <p className="mt-2 text-xs font-medium text-rose-400">
+                        {triageValidationError}
+                      </p>
+                    )}
                     <div className="mt-3 flex justify-end">
                       <button
                         type="submit"

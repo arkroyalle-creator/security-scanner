@@ -64,6 +64,11 @@ class Finding(Base):
             "domain_id",
             "normalized_target",
         ),
+        Index(
+            "ix_findings_risk_accepted_until",
+            "risk_accepted_until",
+            postgresql_where=text("risk_accepted_until IS NOT NULL"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -129,3 +134,8 @@ class Finding(Base):
         server_default=func.now(),
     )
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    risk_accepted_until: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    suppression_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
