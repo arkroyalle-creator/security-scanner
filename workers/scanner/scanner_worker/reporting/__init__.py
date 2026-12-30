@@ -14,6 +14,13 @@ from scanner_worker.reporting.crypto import (
     decrypt_config,
     encrypt_config,
 )
+from scanner_worker.reporting.email_templates import (
+    EmailDigestFinding,
+    EmailLanguage,
+    RenderedEmailDigest,
+    ScanEmailDigestInput,
+    render_scan_digest_email,
+)
 from scanner_worker.reporting.notifier import (
     NotificationDispatcher,
     compute_hmac_signature,
@@ -34,7 +41,10 @@ from scanner_worker.reporting.pdf_builder import (
 from scanner_worker.reporting.sanitize import (
     DenyAllURLFetcher,
     RenderContainmentViolationError,
+    canonicalize_inline_image_data_uri,
     strip_dangerous_text,
+    validate_brand_hex_color,
+    validate_inline_image_data_uri,
 )
 
 __all__ = [
@@ -42,15 +52,20 @@ __all__ = [
     "AlertFindingSummary",
     "BuiltReportResult",
     "DenyAllURLFetcher",
+    "EmailDigestFinding",
+    "EmailLanguage",
     "EnvelopeCryptoError",
     "ExecutiveReportData",
     "LocalFileReportStorage",
     "NotificationDispatcher",
     "RenderContainmentViolationError",
+    "RenderedEmailDigest",
     "ReportFindingEntry",
     "ReportStorageProtocol",
+    "ScanEmailDigestInput",
     "bidi_isolate",
     "build_executive_pdf",
+    "canonicalize_inline_image_data_uri",
     "compile_html_to_pdf",
     "compute_hmac_signature",
     "decode_aes256_key",
@@ -61,7 +76,10 @@ __all__ = [
     "format_slack_payload",
     "format_telegram_payload",
     "render_report_html",
+    "render_scan_digest_email",
     "sanitize_delivery_error",
     "strip_dangerous_text",
+    "validate_brand_hex_color",
+    "validate_inline_image_data_uri",
     "validate_webhook_destination_url",
 ]

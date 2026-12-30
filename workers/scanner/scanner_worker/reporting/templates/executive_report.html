@@ -2,8 +2,11 @@
 <html lang="{{ report_language }}" dir="{{ 'rtl' if report_language in ('ar', 'ckb') else 'ltr' }}">
 <head>
   <meta charset="utf-8" />
-  <title>SecScan Security Report - {{ domain_hostname }}</title>
+  <title>{{ brand_title_prefix }} Security Report - {{ domain_hostname }}</title>
   <style>
+    :root {
+      --brand-accent: {{ accent_color }};
+    }
     @page {
       size: A4;
       margin: 18mm 16mm 18mm 16mm;
@@ -34,10 +37,17 @@
       padding-bottom: 12px;
       margin-bottom: 16px;
     }
+    .brand-logo {
+      display: block;
+      max-height: 36px;
+      max-width: 160px;
+      object-fit: contain;
+      margin-bottom: 6px;
+    }
     .brand {
       font-size: 11pt;
       font-weight: 700;
-      color: #1d4ed8;
+      color: var(--brand-accent);
       letter-spacing: 0.03em;
     }
     h1,
@@ -72,7 +82,7 @@
       display: inline-block;
       padding: 2px 10px;
       border-radius: 4px;
-      background-color: #1d4ed8;
+      background-color: var(--brand-accent);
       color: #ffffff;
       font-weight: 700;
       font-size: 12pt;
@@ -108,7 +118,7 @@
     }
     .overview-box {
       background-color: #f8fafc;
-      border-inline-start: 3px solid #1d4ed8;
+      border-inline-start: 3px solid var(--brand-accent);
       padding: 10px 12px;
       margin-bottom: 16px;
     }
@@ -206,7 +216,10 @@
 <body>
   {% set is_rtl = report_language in ('ar', 'ckb') %}
   <div class="header">
-    <div class="brand">{{ labels.brand|bidi_isolate if is_rtl else labels.brand }}</div>
+    {% if brand_logo_data_uri %}
+      <img class="brand-logo" src="{{ brand_logo_data_uri }}" alt="" />
+    {% endif %}
+    <div class="brand">{{ brand_eyebrow|bidi_isolate if is_rtl else brand_eyebrow }}</div>
     <h1 class="report-title">
       <bdi dir="auto">{{ organization_name }}</bdi>
       <span class="title-sep" aria-hidden="true">&mdash;</span>
@@ -286,7 +299,7 @@
   {% endif %}
 
   <div class="footer">
-    {{ labels.footer|bidi_isolate if is_rtl else labels.footer }}
+    {{ footer_text|bidi_isolate if is_rtl else footer_text }}
   </div>
 </body>
 </html>

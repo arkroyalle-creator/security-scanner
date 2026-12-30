@@ -34,6 +34,8 @@ import {
 } from "@/lib/api-client";
 import type {
   DomainRecord,
+  OrgSettingsRecord,
+  OrgSettingsUpdatePayload,
   OrgUsageResponse,
   ReportLanguage,
   WorkspaceCredentials,
@@ -81,9 +83,15 @@ export function DashboardShell() {
   const [reportLanguage, setReportLanguage] = useState<ReportLanguage | null>(
     null,
   );
+  const [orgSettings, setOrgSettings] = useState<OrgSettingsRecord | null>(
+    null,
+  );
   const [usage, setUsage] = useState<OrgUsageResponse | null>(null);
   const [reportLanguageSaving, setReportLanguageSaving] = useState(false);
   const [reportLanguageSaved, setReportLanguageSaved] = useState(false);
+  const [brandingSaving, setBrandingSaving] = useState(false);
+  const [brandingSaved, setBrandingSaved] = useState(false);
+  const [brandingError, setBrandingError] = useState<string | null>(null);
 
   useEffect(() => {
     try {
@@ -136,6 +144,7 @@ export function DashboardShell() {
   const refreshSettingsAndUsage = useCallback(async () => {
     if (!isConnected(credentials)) {
       setReportLanguage(null);
+      setOrgSettings(null);
       setUsage(null);
       return;
     }
@@ -144,6 +153,7 @@ export function DashboardShell() {
       getOrgUsage(credentials),
     ]);
     if (settingsRes.status === "fulfilled") {
+      setOrgSettings(settingsRes.value);
       setReportLanguage(settingsRes.value.report_language);
     }
     if (usageRes.status === "fulfilled") {
@@ -165,6 +175,7 @@ export function DashboardShell() {
     setDomainsError(null);
     try {
       const updated = await updateOrgSettings(credentials, nextLang);
+      setOrgSettings(updated);
       setReportLanguage(updated.report_language);
       setReportLanguageSaved(true);
     } catch (err) {
@@ -175,6 +186,29 @@ export function DashboardShell() {
       );
     } finally {
       setReportLanguageSaving(false);
+    }
+  }
+
+  async function handleSaveBranding(payload: OrgSettingsUpdatePayload) {
+    if (!isConnected(credentials)) return;
+    setBrandingSaving(true);
+    setBrandingSaved(false);
+    setBrandingError(null);
+    try {
+      const updated = await updateOrgSettings(credentials, payload);
+      setOrgSettings(updated);
+      setReportLanguage(updated.report_language);
+      setBrandingSaved(true);
+    } catch (err) {
+      setBrandingError(
+        err instanceof ApiError
+          ? err.problem.detail
+          : err instanceof Error
+            ? err.message
+            : "Failed to save white-label branding.",
+      );
+    } finally {
+      setBrandingSaving(false);
     }
   }
 
@@ -192,8 +226,11 @@ export function DashboardShell() {
     setDomains([]);
     setDomainsError(null);
     setReportLanguage(null);
+    setOrgSettings(null);
     setUsage(null);
     setReportLanguageSaved(false);
+    setBrandingSaved(false);
+    setBrandingError(null);
     try {
       window.sessionStorage.removeItem(SESSION_STORAGE_KEY);
     } catch {
@@ -235,10 +272,15 @@ export function DashboardShell() {
           credentials={credentials}
           connected={connected}
           usage={usage}
+          orgSettings={orgSettings}
           reportLanguage={reportLanguage}
           reportLanguageSaving={reportLanguageSaving}
           reportLanguageSaved={reportLanguageSaved}
+          brandingSaving={brandingSaving}
+          brandingSaved={brandingSaved}
+          brandingError={brandingError}
           onChangeReportLanguage={handleChangeReportLanguage}
+          onSaveBranding={handleSaveBranding}
           onConnect={handleConnect}
           onDisconnect={handleDisconnect}
         />

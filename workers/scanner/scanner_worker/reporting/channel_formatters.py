@@ -22,6 +22,7 @@ class AlertFindingSummary:
     title: str
     severity: str
     affected_url: str
+    cwe_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -37,6 +38,11 @@ class AlertEvent:
     severity_counts: dict[str, int]
     top_findings: tuple[AlertFindingSummary, ...] = field(default_factory=tuple)
     report_language: str = "en"
+    reopened_findings_count: int = 0
+    resolved_findings_count: int = 0
+    brand_display_name: str | None = None
+    brand_primary_color: str | None = None
+    dashboard_url: str | None = None
 
 
 def _escape_slack(text: str) -> str:

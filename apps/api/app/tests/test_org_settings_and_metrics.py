@@ -226,6 +226,10 @@ async def test_org_settings_viewer_reads_and_admin_updates_with_audit_log(
                 "report_language": "en",
                 "max_domains": 20,
                 "max_scans_per_month": 300,
+                "brand_display_name": None,
+                "brand_primary_color": None,
+                "brand_logo_data_uri": None,
+                "white_label_enabled": False,
             }
 
             # Viewer cannot PATCH settings -> 403.

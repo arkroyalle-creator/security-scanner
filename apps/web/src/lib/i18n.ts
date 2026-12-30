@@ -48,6 +48,22 @@ export interface Dictionary {
     reportLanguageHelper: string;
     reportLanguageSaving: string;
     reportLanguageSaved: string;
+    brandingTitle: string;
+    brandingAgencyTag: string;
+    brandingUpgradeCallout: string;
+    brandNameLabel: string;
+    brandNamePlaceholder: string;
+    brandColorLabel: string;
+    brandColorInvalid: string;
+    brandLogoLabel: string;
+    brandLogoHelper: string;
+    brandLogoUpload: string;
+    brandLogoRemove: string;
+    brandLogoInvalidType: string;
+    brandLogoTooLarge: string;
+    brandSaveButton: string;
+    brandSavingButton: string;
+    brandSavedBadge: string;
   };
   overview: {
     title: string;
@@ -436,6 +452,24 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
         "Applies to newly generated AI triage and PDF reports.",
       reportLanguageSaving: "Saving...",
       reportLanguageSaved: "Saved",
+      brandingTitle: "White-Label Branding (Agency)",
+      brandingAgencyTag: "Agency",
+      brandingUpgradeCallout:
+        "Upgrade to Agency ($199/mo) to unlock white-label PDF & email branding.",
+      brandNameLabel: "Brand Display Name",
+      brandNamePlaceholder: "e.g. Acme Cyber Advisory",
+      brandColorLabel: "Primary Accent Color (#RRGGBB)",
+      brandColorInvalid: "Color must match #RRGGBB hex format (e.g. #0f766e).",
+      brandLogoLabel: "Inline Brand Logo (PNG / JPEG, max 128 KiB)",
+      brandLogoHelper:
+        "Embedded directly in PDFs with zero external network fetches (INV-09).",
+      brandLogoUpload: "Upload PNG/JPEG",
+      brandLogoRemove: "Remove Logo",
+      brandLogoInvalidType: "Only PNG (.png) and JPEG (.jpg, .jpeg) logos are supported.",
+      brandLogoTooLarge: "Logo image must be 128 KiB or smaller.",
+      brandSaveButton: "Save Branding",
+      brandSavingButton: "Saving...",
+      brandSavedBadge: "Branding Saved",
     },
     overview: {
       title: "Security Posture Overview",
@@ -845,6 +879,24 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
         "بۆ شیکردنەوەی نوێی AI و ڕاپۆرتەکانی PDF بەکاردێت.",
       reportLanguageSaving: "پاشەکەوت دەکرێت...",
       reportLanguageSaved: "پاشەکەوتکرا",
+      brandingTitle: "براندینگی تایبەت (پلانی Agency)",
+      brandingAgencyTag: "Agency",
+      brandingUpgradeCallout:
+        "پلانەکەت بەرز بکەرەوە بۆ Agency ($199/مانگانە) بۆ کردنەوەی براندینگی PDF و ئیمەیڵ.",
+      brandNameLabel: "ناوی براند",
+      brandNamePlaceholder: "بۆ نموونە: Acme Cyber Advisory",
+      brandColorLabel: "ڕەنگی سەرەکی (#RRGGBB)",
+      brandColorInvalid: "ڕەنگ دەبێت لە شێوەی #RRGGBB بێت (وەک #0f766e).",
+      brandLogoLabel: "لۆگۆی ناوخۆیی (PNG / JPEG، تا 128 KiB)",
+      brandLogoHelper:
+        "ڕاستەوخۆ لەناو PDF دادەنرێت بەبێ هیچ داواکارییەکی تۆڕی دەرەکی (INV-09).",
+      brandLogoUpload: "بارکردنی PNG/JPEG",
+      brandLogoRemove: "سڕینەوەی لۆگۆ",
+      brandLogoInvalidType: "تەنها پەڕگەی PNG و JPEG پەسەند دەکرێن.",
+      brandLogoTooLarge: "قەبارەی لۆگۆ دەبێت 128 KiB یان کەمتر بێت.",
+      brandSaveButton: "پاشەکەوتکردنی براند",
+      brandSavingButton: "پاشەکەوت دەکرێت...",
+      brandSavedBadge: "براند پاشەکەوتکرا",
     },
     overview: {
       title: "پوختەی دۆخی ئاسایش",

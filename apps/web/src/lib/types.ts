@@ -318,6 +318,17 @@ export interface OrgSettingsRecord {
   report_language: ReportLanguage;
   max_domains: number;
   max_scans_per_month: number;
+  brand_display_name: string | null;
+  brand_primary_color: string | null;
+  brand_logo_data_uri: string | null;
+  white_label_enabled: boolean;
+}
+
+export interface OrgSettingsUpdatePayload {
+  report_language?: ReportLanguage;
+  brand_display_name?: string | null;
+  brand_primary_color?: string | null;
+  brand_logo_data_uri?: string | null;
 }
 
 export interface AssetItem {

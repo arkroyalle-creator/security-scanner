@@ -525,13 +525,33 @@ async def _build_and_persist_pdf_report(
             await session.execute(
                 select(
                     organizations_table.c.name,
+                    organizations_table.c.plan_tier,
                     organizations_table.c.report_language,
+                    organizations_table.c.brand_display_name,
+                    organizations_table.c.brand_primary_color,
+                    organizations_table.c.brand_logo_data_uri,
                 ).where(organizations_table.c.id == organization_id)
             )
         ).first()
         org_name = str(org_row.name) if org_row is not None else "Organization"
         report_language = _normalize_report_language(
             org_row.report_language if org_row is not None else "en",
+        )
+        is_agency = org_row is not None and str(org_row.plan_tier) == "agency"
+        brand_display_name = (
+            str(org_row.brand_display_name)
+            if is_agency and org_row is not None and org_row.brand_display_name is not None
+            else None
+        )
+        brand_primary_color = (
+            str(org_row.brand_primary_color)
+            if is_agency and org_row is not None and org_row.brand_primary_color is not None
+            else None
+        )
+        brand_logo_data_uri = (
+            str(org_row.brand_logo_data_uri)
+            if is_agency and org_row is not None and org_row.brand_logo_data_uri is not None
+            else None
         )
 
         finding_rows = (
@@ -632,6 +652,9 @@ async def _build_and_persist_pdf_report(
         severity_counts=summary,
         executive_overview=overview,
         findings=report_entries,
+        brand_display_name=brand_display_name,
+        brand_primary_color=brand_primary_color,
+        brand_logo_data_uri=brand_logo_data_uri,
     )
 
     built = await asyncio.to_thread(build_executive_pdf, report_data, storage=report_storage)
@@ -1131,6 +1154,7 @@ async def run_scan_job(
                         title=f.title,
                         severity=f.severity,
                         affected_url=f.location,
+                        cwe_id=f.cwe_id,
                     )
                     for f in sorted(
                         all_findings,
@@ -1138,12 +1162,22 @@ async def run_scan_job(
                     )[:5]
                 )
                 async with session_factory() as notify_session:
-                    raw_notify_lang = await notify_session.scalar(
-                        select(organizations_table.c.report_language).where(
-                            organizations_table.c.id == org_uuid
+                    notify_org = (
+                        await notify_session.execute(
+                            select(
+                                organizations_table.c.plan_tier,
+                                organizations_table.c.report_language,
+                                organizations_table.c.brand_display_name,
+                                organizations_table.c.brand_primary_color,
+                            ).where(organizations_table.c.id == org_uuid)
                         )
+                    ).first()
+                    notify_lang = _normalize_report_language(
+                        notify_org.report_language if notify_org is not None else "en"
                     )
-                    notify_lang = _normalize_report_language(raw_notify_lang)
+                    notify_is_agency = (
+                        notify_org is not None and str(notify_org.plan_tier) == "agency"
+                    )
                     notification_stats = await notifier.dispatch_scan_completed(
                         notify_session,
                         organization_id=org_uuid,
@@ -1152,8 +1186,24 @@ async def run_scan_job(
                         score=score,
                         findings_summary=summary,
                         new_findings_count=diff_stats.get("detected", 0),
+                        reopened_findings_count=diff_stats.get("reopened", 0),
+                        resolved_findings_count=diff_stats.get("resolved", 0),
                         top_findings=top_alert_findings,
                         report_language=notify_lang,
+                        brand_display_name=(
+                            str(notify_org.brand_display_name)
+                            if notify_is_agency
+                            and notify_org is not None
+                            and notify_org.brand_display_name is not None
+                            else None
+                        ),
+                        brand_primary_color=(
+                            str(notify_org.brand_primary_color)
+                            if notify_is_agency
+                            and notify_org is not None
+                            and notify_org.brand_primary_color is not None
+                            else None
+                        ),
                     )
                     await notify_session.commit()
             except Exception as exc:

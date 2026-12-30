@@ -36,6 +36,12 @@ from scanner_worker.reporting.channel_formatters import (
     format_telegram_payload,
 )
 from scanner_worker.reporting.crypto import decrypt_config
+from scanner_worker.reporting.email_templates import (
+    EmailDigestFinding,
+    EmailLanguage,
+    ScanEmailDigestInput,
+    render_scan_digest_email,
+)
 
 logger = get_logger(__name__)
 
@@ -117,6 +123,7 @@ class NotificationDispatcher:
         env: str = "production",
         resend_api_key: str | None = None,
         resend_from_email: str = "alerts@secscan.io",
+        dashboard_url: str | None = None,
         http_client: httpx.AsyncClient | None = None,
         host_resolver: HostResolverProtocol | None = None,
         timeout_seconds: float = 10.0,
@@ -125,6 +132,7 @@ class NotificationDispatcher:
         self._env = env
         self._resend_api_key = resend_api_key
         self._resend_from_email = resend_from_email
+        self._dashboard_url = dashboard_url
         self._http_client = http_client
         self._host_resolver = host_resolver
         self._timeout_seconds = timeout_seconds
@@ -422,18 +430,55 @@ class NotificationDispatcher:
             )
             return "failed"
 
+        lang: EmailLanguage = (
+            "ckb"
+            if alert_event.report_language == "ckb"
+            else "ar"
+            if alert_event.report_language == "ar"
+            else "en"
+        )
+        total_open = int(
+            alert_event.severity_counts.get(
+                "total",
+                sum(
+                    int(alert_event.severity_counts.get(k, 0))
+                    for k in ("critical", "high", "medium", "low", "info")
+                ),
+            )
+        )
+        digest = render_scan_digest_email(
+            ScanEmailDigestInput(
+                domain_hostname=alert_event.domain_hostname,
+                scan_job_id=str(alert_event.scan_job_id),
+                security_score=alert_event.security_score,
+                score_delta=alert_event.score_delta,
+                new_count=alert_event.new_findings_count,
+                reopened_count=alert_event.reopened_findings_count,
+                resolved_count=alert_event.resolved_findings_count,
+                total_open=total_open,
+                top_findings=tuple(
+                    EmailDigestFinding(
+                        title=item.title,
+                        severity=item.severity,
+                        cwe_id=item.cwe_id,
+                        target_url=item.affected_url,
+                    )
+                    for item in alert_event.top_findings[:5]
+                ),
+                report_language=lang,
+                brand_display_name=alert_event.brand_display_name,
+                brand_primary_color=alert_event.brand_primary_color,
+                dashboard_url=alert_event.dashboard_url or self._dashboard_url,
+            )
+        )
+
         email_body = json.dumps(
             {
                 "from": self._resend_from_email,
                 "to": [recipient],
-                "subject": (
-                    f"SecScan Report: {alert_event.domain_hostname} "
-                    f"(Score {alert_event.security_score}/100)"
-                ),
-                "text": (
-                    f"Security scan {alert_event.scan_job_id} completed for "
-                    f"{alert_event.domain_hostname} with score {alert_event.security_score}/100."
-                ),
+                "subject": digest.subject,
+                "html": digest.html,
+                "text": digest.text,
             }
         ).encode("utf-8")
 
@@ -490,8 +535,13 @@ class NotificationDispatcher:
         findings_summary: dict[str, int],
         score_delta: int | None = None,
         new_findings_count: int = 0,
+        reopened_findings_count: int = 0,
+        resolved_findings_count: int = 0,
         top_findings: Sequence[AlertFindingSummary] = (),
         report_language: str = "en",
+        brand_display_name: str | None = None,
+        brand_primary_color: str | None = None,
+        dashboard_url: str | None = None,
     ) -> dict[str, int]:
         """Dispatch alerts to all matching enabled channels (errors never fail the scan)."""
         from scanner_worker.db import notification_channels_table
@@ -518,9 +568,14 @@ class NotificationDispatcher:
             security_score=score,
             score_delta=score_delta,
             new_findings_count=new_findings_count,
+            reopened_findings_count=reopened_findings_count,
+            resolved_findings_count=resolved_findings_count,
             severity_counts=dict(findings_summary),
             top_findings=tuple(top_findings[:5]),
             report_language=report_language,
+            brand_display_name=brand_display_name,
+            brand_primary_color=brand_primary_color,
+            dashboard_url=dashboard_url or self._dashboard_url,
         )
 
         stats = {"delivered": 0, "failed": 0, "skipped": 0}

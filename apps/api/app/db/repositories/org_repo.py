@@ -1,6 +1,7 @@
 """Tenant-scoped organization settings, usage, and RBAC membership repository (INV-02)."""
 
 from datetime import datetime
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import func, select, update
@@ -64,10 +65,24 @@ async def update_org_report_language(
     report_language: str,
 ) -> Organization | None:
     """Update organization report_language and return the refreshed ORM row."""
+    return await update_org_settings(
+        session,
+        organization_id,
+        values={"report_language": report_language},
+    )
+
+
+async def update_org_settings(
+    session: AsyncSession,
+    organization_id: UUID,
+    *,
+    values: dict[str, Any],
+) -> Organization | None:
+    """Atomically update allowed organization preference/branding columns."""
     stmt = (
         update(Organization)
         .where(Organization.id == organization_id)
-        .values(report_language=report_language)
+        .values(**values)
         .returning(Organization)
     )
     return (await session.execute(stmt)).scalar_one_or_none()

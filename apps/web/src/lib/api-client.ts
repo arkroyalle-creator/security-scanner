@@ -26,6 +26,7 @@ import type {
   OrgMemberListResponse,
   OrgOverviewResponse,
   OrgSettingsRecord,
+  OrgSettingsUpdatePayload,
   OrgUsageResponse,
   ProblemDetail,
   PublicInstantCheckResponse,
@@ -603,13 +604,15 @@ export async function getOrgSettings(
 
 export async function updateOrgSettings(
   creds: WorkspaceCredentials,
-  reportLanguage: ReportLanguage,
+  update: ReportLanguage | OrgSettingsUpdatePayload,
 ): Promise<OrgSettingsRecord> {
   const orgId = encodeURIComponent(creds.organizationId.trim());
+  const body: OrgSettingsUpdatePayload =
+    typeof update === "string" ? { report_language: update } : update;
   return requestJson<OrgSettingsRecord>(`/api/v1/orgs/${orgId}/settings`, {
     method: "PATCH",
     creds,
-    body: { report_language: reportLanguage },
+    body,
   });
 }
 

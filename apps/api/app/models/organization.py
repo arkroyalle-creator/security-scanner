@@ -6,7 +6,16 @@ import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Integer, Text, UniqueConstraint, text
+from sqlalchemy import (
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    text,
+)
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.sql import func
@@ -78,6 +87,9 @@ class Organization(Base):
         server_default=text("'en'"),
     )
     white_label_logo_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    brand_display_name: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    brand_primary_color: Mapped[str | None] = mapped_column(String(7), nullable=True)
+    brand_logo_data_uri: Mapped[str | None] = mapped_column(Text, nullable=True)
     billing_email: Mapped[str | None] = mapped_column(Text, nullable=True)
     billing_provider: Mapped[str | None] = mapped_column(
         Text,

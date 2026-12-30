@@ -11,7 +11,7 @@ PlanTier = Literal["free", "starter", "pro", "agency"]
 
 
 class OrgSettingsResponse(BaseModel):
-    """Organization-level preferences and plan limits."""
+    """Organization-level preferences, white-label branding, and plan limits."""
 
     model_config = ConfigDict(frozen=True)
 
@@ -21,6 +21,10 @@ class OrgSettingsResponse(BaseModel):
     report_language: ReportLanguage
     max_domains: int
     max_scans_per_month: int
+    brand_display_name: str | None = None
+    brand_primary_color: str | None = None
+    brand_logo_data_uri: str | None = None
+    white_label_enabled: bool = False
 
 
 class OrgSettingsUpdateRequest(BaseModel):
@@ -28,7 +32,10 @@ class OrgSettingsUpdateRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    report_language: ReportLanguage
+    report_language: ReportLanguage | None = None
+    brand_display_name: str | None = None
+    brand_primary_color: str | None = None
+    brand_logo_data_uri: str | None = None
 
 
 class PlanEntitlementsResponse(BaseModel):

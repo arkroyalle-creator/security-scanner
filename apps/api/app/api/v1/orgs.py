@@ -1,6 +1,7 @@
 """Thin HTTP v1 controller for Organization Settings and Purge (zero SQLAlchemy)."""
 
-from typing import Annotated
+from typing import Annotated, Protocol
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request, status
 
@@ -37,6 +38,34 @@ def _to_report_language(raw: str) -> ReportLanguage:
     return "en"
 
 
+class _OrgSettingsView(Protocol):
+    id: UUID
+    name: str
+    plan_tier: str
+    report_language: str
+    max_domains: int
+    max_scans_per_month: int
+    brand_display_name: str | None
+    brand_primary_color: str | None
+    brand_logo_data_uri: str | None
+
+
+def _to_settings_response(org: _OrgSettingsView) -> OrgSettingsResponse:
+    """Serialize an organization settings record without importing ORM models."""
+    return OrgSettingsResponse(
+        organization_id=org.id,
+        name=org.name,
+        plan_tier=org.plan_tier,
+        report_language=_to_report_language(org.report_language),
+        max_domains=org.max_domains,
+        max_scans_per_month=org.max_scans_per_month,
+        brand_display_name=org.brand_display_name,
+        brand_primary_color=org.brand_primary_color,
+        brand_logo_data_uri=org.brand_logo_data_uri,
+        white_label_enabled=(org.plan_tier == "agency"),
+    )
+
+
 @router.get(
     "/settings",
     response_model=OrgSettingsResponse,
@@ -46,16 +75,9 @@ async def get_organization_settings(
     auth: Annotated[AuthContext, Depends(require_org_role(_VIEWER_AND_ABOVE))],
     service: Annotated[OrgSettingsService, Depends(get_org_settings_service)],
 ) -> OrgSettingsResponse:
-    """Fetch organization preferences and plan quotas (viewer+ role)."""
+    """Fetch organization preferences, white-label branding, and plan quotas (viewer+ role)."""
     org = await service.get_settings(auth)
-    return OrgSettingsResponse(
-        organization_id=org.id,
-        name=org.name,
-        plan_tier=org.plan_tier,
-        report_language=_to_report_language(org.report_language),
-        max_domains=org.max_domains,
-        max_scans_per_month=org.max_scans_per_month,
-    )
+    return _to_settings_response(org)
 
 
 @router.patch(
@@ -69,20 +91,13 @@ async def update_organization_settings(
     auth: Annotated[AuthContext, Depends(require_org_role(_ADMIN_AND_ABOVE))],
     service: Annotated[OrgSettingsService, Depends(get_org_settings_service)],
 ) -> OrgSettingsResponse:
-    """Update organization report_language with append-only audit logging (admin+ role)."""
-    org = await service.update_report_language(
+    """Update organization report_language and/or Agency branding with audit logging (admin+)."""
+    org = await service.update_settings(
         auth,
-        report_language=payload.report_language,
+        payload=payload,
         ip_address=_extract_client_ip(request),
     )
-    return OrgSettingsResponse(
-        organization_id=org.id,
-        name=org.name,
-        plan_tier=org.plan_tier,
-        report_language=_to_report_language(org.report_language),
-        max_domains=org.max_domains,
-        max_scans_per_month=org.max_scans_per_month,
-    )
+    return _to_settings_response(org)
 
 
 @router.get(

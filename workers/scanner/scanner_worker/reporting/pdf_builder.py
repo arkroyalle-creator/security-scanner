@@ -20,7 +20,9 @@ from pydantic import BaseModel, ConfigDict, Field
 from scanner_worker.reporting.sanitize import (
     DenyAllURLFetcher,
     RenderContainmentViolationError,
+    canonicalize_inline_image_data_uri,
     strip_dangerous_text,
+    validate_brand_hex_color,
 )
 
 _TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
@@ -128,6 +130,9 @@ class ExecutiveReportData(BaseModel):
     severity_counts: dict[str, int]
     executive_overview: str
     findings: list[ReportFindingEntry] = Field(default_factory=list)
+    brand_display_name: str | None = None
+    brand_primary_color: str | None = None
+    brand_logo_data_uri: str | None = None
 
 
 @dataclass(frozen=True)
@@ -348,6 +353,41 @@ def render_report_html(data: ExecutiveReportData) -> str:
 
     labels = _REPORT_LABELS.get(data.report_language, _REPORT_LABELS["en"])
 
+    # Defense-in-depth validation for Agency white-label branding (INV-09).
+    safe_brand_name: str | None = None
+    if data.brand_display_name:
+        cleaned_brand = strip_dangerous_text(data.brand_display_name, max_len=80).strip()
+        if cleaned_brand:
+            safe_brand_name = cleaned_brand
+
+    accent_color = validate_brand_hex_color(data.brand_primary_color, default="#1d4ed8")
+    safe_logo_data_uri = canonicalize_inline_image_data_uri(data.brand_logo_data_uri)
+
+    if safe_brand_name is not None:
+        brand_title_prefix = safe_brand_name
+        if data.report_language == "ckb":
+            brand_eyebrow = f"ڕاپۆرتی بەردەوامی ئاسایشی {safe_brand_name}"
+            footer_text = (
+                f"دروستکراوە بە شێوەی خۆکار لەلایەن {safe_brand_name} "
+                "(هیچ داواکارییەکی تۆڕی دەرەکی ڕێگەپێدراو نییە)."
+            )
+        elif data.report_language == "ar":
+            brand_eyebrow = f"تقرير الأمان المستمر من {safe_brand_name}"
+            footer_text = (
+                f"تم إنشاء هذا التقرير تلقائياً بواسطة {safe_brand_name} "
+                "(يُمنع تماماً أي اتصال شبكي خارجي أثناء التوليد)."
+            )
+        else:
+            brand_eyebrow = f"{safe_brand_name} — Continuous Security Report"
+            footer_text = (
+                f"Generated deterministically by {safe_brand_name} "
+                "(zero external network fetches permitted during rendering)."
+            )
+    else:
+        brand_title_prefix = "SecScan"
+        brand_eyebrow = labels["brand"]
+        footer_text = labels["footer"]
+
     return template.render(
         organization_name=strip_dangerous_text(data.organization_name, max_len=150),
         domain_hostname=strip_dangerous_text(data.domain_hostname, max_len=253),
@@ -355,6 +395,11 @@ def render_report_html(data: ExecutiveReportData) -> str:
         generated_at=data.generated_at.strftime("%Y-%m-%d %H:%M:%S UTC"),
         report_language=data.report_language,
         labels=labels,
+        accent_color=accent_color,
+        brand_title_prefix=brand_title_prefix,
+        brand_eyebrow=brand_eyebrow,
+        brand_logo_data_uri=safe_logo_data_uri,
+        footer_text=footer_text,
         security_score=data.security_score,
         security_grade=_score_to_grade(data.security_score),
         severity_counts=counts,

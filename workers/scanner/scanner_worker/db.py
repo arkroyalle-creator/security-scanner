@@ -9,6 +9,7 @@ from sqlalchemy import (
     MetaData,
     Numeric,
     SmallInteger,
+    String,
     Table,
     Text,
 )
@@ -37,6 +38,9 @@ organizations_table = Table(
     Column("max_subdomains_per_domain", Integer, nullable=False),
     Column("purge_requested_at", DateTime(timezone=True), nullable=True),
     Column("purge_state", Text, nullable=True),
+    Column("brand_display_name", String(80), nullable=True),
+    Column("brand_primary_color", String(7), nullable=True),
+    Column("brand_logo_data_uri", Text, nullable=True),
 )
 
 ai_triage_cache_table = Table(
