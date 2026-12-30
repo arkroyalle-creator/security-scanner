@@ -44,6 +44,7 @@ export interface Dictionary {
     connectTitle: string;
     connectPrompt: string;
     reportLanguageLabel: string;
+    reportLanguageHelper: string;
     reportLanguageSaving: string;
     reportLanguageSaved: string;
   };
@@ -349,7 +350,9 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
       connectTitle: "Workspace Connection",
       connectPrompt:
         "Enter your Organization UUID and either a Supabase Bearer JWT or Local Dev X-User-ID above to load tenant data.",
-      reportLanguageLabel: "PDF Report Language",
+      reportLanguageLabel: "Report & AI Triage Language",
+      reportLanguageHelper:
+        "Applies to newly generated AI triage and PDF reports.",
       reportLanguageSaving: "Saving...",
       reportLanguageSaved: "Saved",
     },
@@ -668,7 +671,9 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
       connectTitle: "پەیوەندی بە وۆرکسپەیس",
       connectPrompt:
         "تکایە ناسنامەی ڕێکخراو (Organization UUID) و تۆکنی JWT یان X-User-IDـی گەشەپێدان بنووسە بۆ هێنانی داتاکان.",
-      reportLanguageLabel: "زمانی ڕاپۆرتی PDF",
+      reportLanguageLabel: "زمانی ڕاپۆرت و شیکردنەوەی AI",
+      reportLanguageHelper:
+        "بۆ شیکردنەوەی نوێی AI و ڕاپۆرتەکانی PDF بەکاردێت.",
       reportLanguageSaving: "پاشەکەوت دەکرێت...",
       reportLanguageSaved: "پاشەکەوتکرا",
     },

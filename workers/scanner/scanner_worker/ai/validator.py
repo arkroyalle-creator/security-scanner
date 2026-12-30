@@ -85,6 +85,7 @@ def validate_ai_triage_output(
         "code_fix_snippet": sanitized_snippet,
         "triage_source": provider_name,
         "model_name": model_name,
+        "language": inp.report_language,
     }
 
     try:

@@ -25,6 +25,10 @@
       text-align: right;
       line-height: 1.65;
     }
+    bdi {
+      unicode-bidi: isolate;
+      overflow-wrap: anywhere;
+    }
     .header {
       border-bottom: 2px solid #0f172a;
       padding-bottom: 12px;
@@ -36,10 +40,16 @@
       color: #1d4ed8;
       letter-spacing: 0.03em;
     }
-    h1 {
+    h1,
+    .report-title {
       font-size: 18pt;
       margin: 6px 0 4px 0;
       color: #0f172a;
+    }
+    .title-sep {
+      display: inline-block;
+      margin-inline: 0.4em;
+      color: #64748b;
     }
     .meta {
       font-size: 9pt;
@@ -66,11 +76,7 @@
       color: #ffffff;
       font-weight: 700;
       font-size: 12pt;
-      margin-left: 8px;
-    }
-    html[dir="rtl"] .grade-badge {
-      margin-left: 0;
-      margin-right: 8px;
+      margin-inline-start: 8px;
     }
     .summary-table {
       width: 100%;
@@ -102,13 +108,9 @@
     }
     .overview-box {
       background-color: #f8fafc;
-      border-left: 3px solid #1d4ed8;
+      border-inline-start: 3px solid #1d4ed8;
       padding: 10px 12px;
       margin-bottom: 16px;
-    }
-    html[dir="rtl"] .overview-box {
-      border-left: none;
-      border-right: 3px solid #1d4ed8;
     }
     .finding-card {
       border: 1px solid #cbd5e1;
@@ -119,6 +121,10 @@
     }
     .finding-header {
       margin-bottom: 6px;
+    }
+    .sev-badge {
+      display: inline-block;
+      margin-inline-end: 0.45em;
     }
     .finding-title {
       font-size: 11pt;
@@ -136,12 +142,17 @@
       color: #1e293b;
       margin-top: 6px;
     }
+    .remediation-steps ol,
     ol.steps {
-      margin: 4px 0 6px 18px;
-      padding: 0;
+      margin: 0.4rem 0 0.8rem 0;
+      padding-inline-start: 1.4rem;
+      padding-inline-end: 0;
+      list-style-position: outside;
     }
-    html[dir="rtl"] ol.steps {
-      margin: 4px 18px 6px 0;
+    .remediation-steps li,
+    ol.steps li {
+      margin-bottom: 0.35rem;
+      line-height: 1.65;
     }
     pre,
     code {
@@ -193,17 +204,22 @@
   </style>
 </head>
 <body>
+  {% set is_rtl = report_language in ('ar', 'ckb') %}
   <div class="header">
-    <div class="brand">{{ labels.brand }}</div>
-    <h1>{{ organization_name }} &mdash; <span class="ltr-token">{{ domain_hostname }}</span></h1>
+    <div class="brand">{{ labels.brand|bidi_isolate if is_rtl else labels.brand }}</div>
+    <h1 class="report-title">
+      <bdi dir="auto">{{ organization_name }}</bdi>
+      <span class="title-sep" aria-hidden="true">&mdash;</span>
+      <bdi dir="ltr">{{ domain_hostname }}</bdi>
+    </h1>
     <div class="meta" dir="ltr">
-      Scan ID: {{ scan_job_id }} | Generated (UTC): {{ generated_at }} | Language: {{ report_language }}
+      Scan ID: <bdi dir="ltr">{{ scan_job_id }}</bdi> | Generated (UTC): <bdi dir="ltr">{{ generated_at }}</bdi> | Language: <bdi dir="ltr">{{ report_language }}</bdi>
     </div>
   </div>
 
   <div class="score-banner">
-    <span class="score-value">{{ security_score }} / 100</span>
-    <span class="grade-badge">{{ labels.grade }} {{ security_grade }}</span>
+    <bdi dir="ltr" class="score-value">{{ security_score }} / 100</bdi>
+    <span class="grade-badge">{{ labels.grade }} <bdi dir="ltr">{{ security_grade }}</bdi></span>
   </div>
 
   <table class="summary-table">
@@ -231,32 +247,34 @@
 
   <h2>{{ labels.executive_overview }}</h2>
   <div class="overview-box">
-    {{ executive_overview }}
+    {{ executive_overview|bidi_isolate if is_rtl else executive_overview }}
   </div>
 
-  <h2>{{ labels.prioritized_findings }} ({{ findings|length }})</h2>
+  <h2>{{ labels.prioritized_findings }} (<bdi dir="ltr">{{ findings|length }}</bdi>)</h2>
   {% if not findings %}
     <p>{{ labels.no_findings }}</p>
   {% else %}
     {% for item in findings %}
       <div class="finding-card">
         <div class="finding-header">
-          <span class="sev-{{ item.severity }}">[{{ item.severity|upper }}]</span>
-          <span class="finding-title">{{ item.title }}</span>
+          <bdi dir="ltr" class="sev-badge sev-{{ item.severity }}">[{{ item.severity|upper }}]</bdi>
+          <bdi dir="auto" class="finding-title">{{ item.title }}</bdi>
         </div>
         <div class="finding-meta" dir="ltr">
-          Plugin: {{ item.plugin_id }} | Target: {{ item.target }} | CWE: {{ item.cwe_id or 'N/A' }} | Status: {{ item.status }}
+          Plugin: <bdi dir="ltr">{{ item.plugin_id }}</bdi> | Target: <bdi dir="ltr">{{ item.target }}</bdi> | CWE: <bdi dir="ltr">{{ item.cwe_id or 'N/A' }}</bdi> | Status: <bdi dir="ltr">{{ item.status }}</bdi>
         </div>
         <div class="section-label">{{ labels.executive_summary }}</div>
-        <div>{{ item.executive_summary }}</div>
+        <div>{{ item.executive_summary|bidi_isolate if is_rtl else item.executive_summary }}</div>
         <div class="section-label">{{ labels.business_risk }}</div>
-        <div>{{ item.business_risk }}</div>
+        <div>{{ item.business_risk|bidi_isolate if is_rtl else item.business_risk }}</div>
         <div class="section-label">{{ labels.remediation_steps }}</div>
-        <ol class="steps">
-          {% for step in item.remediation_steps %}
-            <li>{{ step }}</li>
-          {% endfor %}
-        </ol>
+        <div class="remediation-steps">
+          <ol class="steps">
+            {% for step in item.remediation_steps %}
+              <li>{{ step|bidi_isolate if is_rtl else step }}</li>
+            {% endfor %}
+          </ol>
+        </div>
         {% if item.code_fix_snippet %}
           <div class="section-label">{{ labels.code_fix }}</div>
           <pre class="code-block" dir="ltr"><code>{{ item.code_fix_snippet }}</code></pre>
@@ -268,7 +286,7 @@
   {% endif %}
 
   <div class="footer">
-    {{ labels.footer }}
+    {{ labels.footer|bidi_isolate if is_rtl else labels.footer }}
   </div>
 </body>
 </html>

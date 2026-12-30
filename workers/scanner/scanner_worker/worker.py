@@ -3,6 +3,7 @@
 import asyncio
 import time
 import uuid
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -14,7 +15,7 @@ import structlog
 from arq.connections import RedisSettings
 from arq.cron import cron
 from redis.asyncio import Redis
-from sqlalchemy import case, or_, select, update
+from sqlalchemy import case, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
@@ -133,6 +134,10 @@ def _merge_discovered_assets(
                     "ip_addresses": combined_ips,
                     "ports": combined_ports,
                     "tech_stack": combined_tags,
+                    "http_status": asset.http_status
+                    if asset.http_status is not None
+                    else prev.http_status,
+                    "page_title": asset.page_title or prev.page_title,
                     "tls_issuer": tls_issuer or prev.tls_issuer,
                     "tls_expires_at": tls_expires or prev.tls_expires_at,
                 }
@@ -300,6 +305,27 @@ async def _execute_plugin_isolated(
     return result
 
 
+def _finding_needs_ai_triage(
+    *,
+    ai_triage: Any,
+    remediation_summary: str | None,
+    report_language: ReportLanguage,
+    live_llm_available: bool,
+) -> bool:
+    """Return True if an open finding lacks triage, has mismatched language, or can upgrade."""
+    if not isinstance(ai_triage, dict) or not ai_triage:
+        return True
+    if not remediation_summary or not str(remediation_summary).strip():
+        return True
+    stored_lang = ai_triage.get("language")
+    if not isinstance(stored_lang, str) or stored_lang != report_language:
+        return True
+    stored_source = str(
+        ai_triage.get("triage_source") or ai_triage.get("provider") or "",
+    ).strip().lower()
+    return live_llm_available and stored_source in {"deterministic_fallback", "fallback"}
+
+
 async def _run_ai_triage_for_scan(
     *,
     session_factory: async_sessionmaker[AsyncSession],
@@ -313,7 +339,7 @@ async def _run_ai_triage_for_scan(
     tech_stack_map: Mapping[str, Sequence[str]] | None = None,
     max_concurrency: int,
 ) -> int:
-    """Triage new/untriaged open findings with bounded concurrency (never fails job)."""
+    """Triage new, legacy, language-mismatched, or upgradeable open findings (never fails job)."""
     incoming_by_fp = {finding.fingerprint(): finding for finding in incoming_findings}
     tech_by_asset = {asset.value.lower(): asset.tech_stack for asset in discovered_assets}
     stack_map = tech_stack_map if tech_stack_map is not None else {}
@@ -327,7 +353,7 @@ async def _run_ai_triage_for_scan(
         )
         report_language = _normalize_report_language(raw_lang)
 
-        pending_rows = (
+        open_rows = (
             await session.execute(
                 select(
                     findings_table.c.id,
@@ -337,32 +363,61 @@ async def _run_ai_triage_for_scan(
                     findings_table.c.severity,
                     findings_table.c.cwe_id,
                     findings_table.c.owasp_category,
+                    findings_table.c.normalized_target,
                     findings_table.c.evidence,
+                    findings_table.c.remediation_summary,
+                    findings_table.c.ai_triage,
                 ).where(
                     findings_table.c.organization_id == organization_id,
                     findings_table.c.domain_id == domain_id,
                     findings_table.c.status == "open",
-                    findings_table.c.last_scan_id == scan_job_id,
-                    or_(
-                        findings_table.c.ai_triage.is_(None),
-                        findings_table.c.first_scan_id == scan_job_id,
-                    ),
                 )
             )
         ).all()
+
+    if not open_rows:
+        return 0
+
+    live_llm_available = await ai_pipeline.is_live_provider_ready()
+    pending_rows = [
+        row
+        for row in open_rows
+        if _finding_needs_ai_triage(
+            ai_triage=row.ai_triage,
+            remediation_summary=(
+                str(row.remediation_summary) if row.remediation_summary is not None else None
+            ),
+            report_language=report_language,
+            live_llm_available=live_llm_available,
+        )
+    ]
 
     if not pending_rows:
         return 0
 
     semaphore = asyncio.Semaphore(max(1, max_concurrency))
 
-    async def _triage_one(row: Any) -> bool:
+    async def _triage_one(row: Any) -> str:
         finding_id: UUID = row.id
         fp = str(row.fingerprint)
         matched = incoming_by_fp.get(fp)
-        asset_value = matched.asset_value if matched is not None else hostname
-        location = matched.location if matched is not None else hostname
-        check_id = matched.check_id if matched is not None else str(row.plugin_id)
+        evidence = row.evidence if isinstance(row.evidence, dict) else {}
+        fallback_target = (
+            str(row.normalized_target)
+            if row.normalized_target is not None and str(row.normalized_target).strip()
+            else hostname
+        )
+        asset_value = matched.asset_value if matched is not None else fallback_target
+        location = matched.location if matched is not None else fallback_target
+        if matched is not None:
+            check_id = matched.check_id
+        else:
+            ev_check = evidence.get("check_id") or evidence.get("rule_id")
+            check_id = (
+                str(ev_check).strip()
+                if isinstance(ev_check, str) and ev_check.strip()
+                else str(row.plugin_id)
+            )
         asset_host = (urlsplit(asset_value).hostname or asset_value).strip().lower()
         merged_tech_tags = tuple(
             sorted(
@@ -373,7 +428,6 @@ async def _run_ai_triage_for_scan(
                 }
             )[:10]
         )
-        evidence = row.evidence if isinstance(row.evidence, dict) else {}
 
         triage_input = AITriageInput(
             plugin_id=str(row.plugin_id),
@@ -406,6 +460,9 @@ async def _run_ai_triage_for_scan(
                     )
                     triage_result = build_deterministic_fallback(triage_input)
 
+                persisted_payload = triage_result.model_dump(mode="json")
+                persisted_payload["language"] = report_language
+
                 await triage_session.execute(
                     update(findings_table)
                     .where(
@@ -413,15 +470,33 @@ async def _run_ai_triage_for_scan(
                         findings_table.c.id == finding_id,
                     )
                     .values(
-                        ai_triage=triage_result.model_dump(mode="json"),
+                        ai_triage=persisted_payload,
                         remediation_summary=triage_result.remediation_steps[0],
                     )
                 )
                 await triage_session.commit()
-                return True
+                return str(triage_result.triage_source)
 
-    completed = await asyncio.gather(*(_triage_one(row) for row in pending_rows))
-    return sum(1 for ok in completed if ok)
+    triage_sources = list(await asyncio.gather(*(_triage_one(row) for row in pending_rows)))
+    source_counts = dict(sorted(Counter(triage_sources).items()))
+    if "ollama" in source_counts:
+        primary_provider = "ollama"
+    elif "gemini" in source_counts:
+        primary_provider = "gemini"
+    elif "cache" in source_counts:
+        primary_provider = "cache"
+    else:
+        primary_provider = "fallback"
+
+    logger.info(
+        "ai_triage_completed",
+        scan_id=str(scan_job_id),
+        provider=primary_provider,
+        sources=source_counts,
+        language=report_language,
+        findings_count=len(triage_sources),
+    )
+    return len(triage_sources)
 
 
 async def _build_and_persist_pdf_report(

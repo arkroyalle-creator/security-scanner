@@ -143,11 +143,12 @@ class OllamaProvider(BaseAIProvider):
         self._unavailable_until = self._clock() + self._negative_cache_ttl_seconds
         if not was_cached:
             logger.warning(
-                "ollama_unavailable_fallback",
+                "ollama_unreachable_falling_back",
                 base_url=self._base_url,
                 model=self.model_name,
                 reason=reason,
                 cooldown_seconds=self._negative_cache_ttl_seconds,
+                hint="Ensure Ollama is running on host with OLLAMA_HOST=0.0.0.0",
             )
 
     async def is_available(self) -> bool:

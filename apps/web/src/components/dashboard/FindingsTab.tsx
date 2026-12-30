@@ -418,9 +418,15 @@ export function FindingsTab({ credentials, domains }: FindingsTabProps) {
                         </h4>
                       </div>
                       {activeFinding.ai_triage && (
-                        <span className="rounded-full border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-cyan-200">
+                        <span
+                          dir="ltr"
+                          className="rounded-full border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-cyan-200"
+                        >
                           {activeFinding.ai_triage.triage_source} ·{" "}
                           {activeFinding.ai_triage.model_name}
+                          {activeFinding.ai_triage.language
+                            ? ` · ${activeFinding.ai_triage.language.toUpperCase()}`
+                            : ""}
                         </span>
                       )}
                     </div>
@@ -431,7 +437,7 @@ export function FindingsTab({ credentials, domains }: FindingsTabProps) {
                           <h5 className="font-semibold uppercase tracking-wider text-slate-400">
                             Executive Summary
                           </h5>
-                          <p className="mt-1 text-slate-200">
+                          <p dir="auto" className="mt-1 text-slate-200">
                             {activeFinding.ai_triage.executive_summary}
                           </p>
                         </div>
@@ -440,7 +446,7 @@ export function FindingsTab({ credentials, domains }: FindingsTabProps) {
                           <h5 className="font-semibold uppercase tracking-wider text-slate-400">
                             Business Risk
                           </h5>
-                          <p className="mt-1 text-slate-200">
+                          <p dir="auto" className="mt-1 text-slate-200">
                             {activeFinding.ai_triage.business_risk}
                           </p>
                         </div>
@@ -455,7 +461,7 @@ export function FindingsTab({ credentials, domains }: FindingsTabProps) {
                             )}
                             %
                           </span>
-                          <p className="mt-1 text-slate-400">
+                          <p dir="auto" className="mt-1 text-slate-400">
                             {activeFinding.ai_triage.false_positive_reason}
                           </p>
                         </div>
@@ -464,10 +470,15 @@ export function FindingsTab({ credentials, domains }: FindingsTabProps) {
                           <h5 className="font-semibold uppercase tracking-wider text-slate-400">
                             Remediation Steps
                           </h5>
-                          <ol className="mt-1.5 list-decimal space-y-1 ps-5 text-slate-200">
+                          <ol
+                            dir="auto"
+                            className="mt-1.5 list-decimal space-y-1 ps-5 text-slate-200"
+                          >
                             {activeFinding.ai_triage.remediation_steps.map(
                               (step, idx) => (
-                                <li key={idx}>{step}</li>
+                                <li key={idx} dir="auto">
+                                  {step}
+                                </li>
                               ),
                             )}
                           </ol>
@@ -503,7 +514,10 @@ export function FindingsTab({ credentials, domains }: FindingsTabProps) {
                                 )}
                               </button>
                             </div>
-                            <pre className="mt-1.5 overflow-x-auto rounded-xl border border-slate-800 bg-slate-950 p-3.5 font-mono text-xs text-emerald-300">
+                            <pre
+                              dir="ltr"
+                              className="mt-1.5 overflow-x-auto rounded-xl border border-slate-800 bg-slate-950 p-3.5 font-mono text-xs text-emerald-300"
+                            >
                               <code>
                                 {activeFinding.ai_triage.code_fix_snippet}
                               </code>
@@ -512,7 +526,7 @@ export function FindingsTab({ credentials, domains }: FindingsTabProps) {
                         )}
                       </div>
                     ) : (
-                      <p className="mt-3 text-xs text-slate-400">
+                      <p dir="auto" className="mt-3 text-xs text-slate-400">
                         {activeFinding.remediation_summary ??
                           "AI triage payload is not available for this finding yet."}
                       </p>

@@ -42,8 +42,8 @@ def compute_normalized_hash(inp: AITriageInput) -> str:
 
 
 def compute_semantic_cache_key(inp: AITriageInput) -> str:
-    """Return versioned semantic cache key 'v1:<sha256>'."""
-    return f"v1:{compute_normalized_hash(inp)}"
+    """Return language-isolated versioned semantic cache key 'v1:<lang>:<sha256>'."""
+    return f"v1:{inp.report_language}:{compute_normalized_hash(inp)}"
 
 
 class TwoTierAICache:
@@ -58,7 +58,7 @@ class TwoTierAICache:
         self._redis = redis_client
         self._ttl_seconds = ttl_seconds
 
-    async def _read_l1(self, redis_key: str) -> AITriageResult | None:
+    async def _read_l1(self, redis_key: str, *, expected_language: str) -> AITriageResult | None:
         if self._redis is None:
             return None
         try:
@@ -71,9 +71,11 @@ class TwoTierAICache:
             return None
         try:
             parsed = AITriageResult.model_validate_json(cached)
-            return parsed.model_copy(update={"triage_source": "cache"})
         except ValidationError:
             return None
+        if parsed.language != expected_language:
+            return None
+        return parsed.model_copy(update={"triage_source": "cache"})
 
     async def _write_l1(self, redis_key: str, result: AITriageResult) -> None:
         if self._redis is None:
@@ -94,7 +96,7 @@ class TwoTierAICache:
         cache_key = compute_semantic_cache_key(inp)
         redis_key = f"{_REDIS_PREFIX}{cache_key}"
 
-        l1_hit = await self._read_l1(redis_key)
+        l1_hit = await self._read_l1(redis_key, expected_language=inp.report_language)
         if l1_hit is not None:
             return (l1_hit, "cache_l1")
 
@@ -111,11 +113,12 @@ class TwoTierAICache:
             return None
 
         try:
-            l2_result = AITriageResult.model_validate(row.response_json).model_copy(
-                update={"triage_source": "cache"},
-            )
+            l2_parsed = AITriageResult.model_validate(row.response_json)
         except ValidationError:
             return None
+        if l2_parsed.language != inp.report_language:
+            return None
+        l2_result = l2_parsed.model_copy(update={"triage_source": "cache"})
 
         await session.execute(
             update(ai_triage_cache_table)
@@ -149,11 +152,12 @@ class TwoTierAICache:
             return
 
         normalized_hash = compute_normalized_hash(inp)
-        cache_key = f"v1:{normalized_hash}"
+        cache_key = compute_semantic_cache_key(inp)
         redis_key = f"{_REDIS_PREFIX}{cache_key}"
         now = datetime.now(UTC)
         expires_at = now + timedelta(seconds=self._ttl_seconds)
-        payload = result.model_dump(mode="json")
+        tagged_result = result.model_copy(update={"language": inp.report_language})
+        payload = tagged_result.model_dump(mode="json")
         if origin_org_id is not None:
             # Tag L2 row for deterministic INV-11 tenant purge (run_org_purge_job).
             payload["origin_org_id"] = str(origin_org_id)
@@ -164,7 +168,7 @@ class TwoTierAICache:
                 cache_key=cache_key,
                 template_id=f"{inp.plugin_id}:{inp.check_id}",
                 normalized_hash=normalized_hash,
-                model_name=result.model_name,
+                model_name=tagged_result.model_name,
                 response_json=payload,
                 hit_count=1,
                 created_at=now,
@@ -173,7 +177,7 @@ class TwoTierAICache:
             .on_conflict_do_update(
                 index_elements=["cache_key"],
                 set_={
-                    "model_name": result.model_name,
+                    "model_name": tagged_result.model_name,
                     "response_json": payload,
                     "expires_at": expires_at,
                 },
@@ -182,4 +186,4 @@ class TwoTierAICache:
         await session.execute(upsert_stmt)
         await session.flush()
 
-        await self._write_l1(redis_key, result)
+        await self._write_l1(redis_key, tagged_result)

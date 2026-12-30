@@ -34,6 +34,22 @@ _WP_GENERATOR_RE = re.compile(
     r"""<meta[^>]+name\s*=\s*["']generator["'][^>]+content\s*=\s*["'][^"']*wordpress""",
     re.IGNORECASE,
 )
+_NEXT_GENERATOR_RE = re.compile(
+    r"""<meta[^>]+name\s*=\s*["']generator["'][^>]+content\s*=\s*["'][^"']*next\.?js""",
+    re.IGNORECASE,
+)
+_HTML_TITLE_RE = re.compile(r"<title[^>]*>(.*?)</title>", re.IGNORECASE | re.DOTALL)
+
+
+def extract_html_title(html_snippet: str) -> str | None:
+    """Extract and sanitize a bounded single-line HTML <title> value if present."""
+    match = _HTML_TITLE_RE.search(html_snippet[:65_536])
+    if match is None:
+        return None
+    collapsed = " ".join(match.group(1).split()).strip()
+    if not collapsed:
+        return None
+    return redact_text(collapsed, max_length=200)
 
 
 @dataclass(frozen=True)
@@ -199,6 +215,7 @@ def fingerprint_http_response(
         "next.js" in powered_joined
         or "/_next/static/" in html_bounded
         or "__next_data__" in html_lower
+        or _NEXT_GENERATOR_RE.search(html_bounded) is not None
     ):
         tags.add("nextjs")
     if "/_nuxt/" in html_bounded or "__nuxt__" in html_lower or "window.__nuxt__" in html_lower:
@@ -312,6 +329,7 @@ class TechFingerprintPlugin(BaseScannerPlugin):
             )
 
         fp = fingerprint_http_response(resp.headers, resp.body_text)
+        page_title = extract_html_title(resp.body_text)
 
         # Merge detected stack tags into shared ctx.tech_stack_map for downstream AI triage.
         host_key = ctx.hostname.strip().lower()
@@ -325,6 +343,8 @@ class TechFingerprintPlugin(BaseScannerPlugin):
             ip_addresses=ctx.resolved_ips,
             ports=(ctx.port,),
             tech_stack=tuple(merged_stack),
+            http_status=resp.status_code,
+            page_title=page_title,
         )
 
         findings: list[UnifiedFinding] = []

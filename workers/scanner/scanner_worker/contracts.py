@@ -31,6 +31,8 @@ class DiscoveredAsset(BaseModel):
     ip_addresses: tuple[str, ...] = ()
     ports: tuple[int, ...] = ()
     tech_stack: tuple[str, ...] = ()
+    http_status: int | None = None
+    page_title: str | None = None
     tls_issuer: str | None = None
     tls_expires_at: datetime | None = None
 

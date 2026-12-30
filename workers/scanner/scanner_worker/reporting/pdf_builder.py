@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import re
 import shutil
 import tempfile
 from dataclasses import dataclass
@@ -13,6 +14,7 @@ from uuid import UUID
 
 import weasyprint
 from jinja2 import Environment, FileSystemLoader, select_autoescape
+from markupsafe import Markup, escape
 from pydantic import BaseModel, ConfigDict, Field
 
 from scanner_worker.reporting.sanitize import (
@@ -223,11 +225,87 @@ def _score_to_grade(score: int) -> str:
     return "F"
 
 
+# Non-backtracking regex for isolating LTR technical tokens inside RTL Kurdish/Arabic prose.
+# Negative lookbehind excludes '<' so closing HTML tags like `</script>` are never matched;
+# every non-token slice and every matched token is HTML-escaped via MarkupSafe.
+_BIDI_LTR_TOKEN_RE = re.compile(
+    r"(?:"
+    r"https?://[^\s,()<>\"']+(?<![.;:])"
+    r"|(?<![A-Za-z0-9_<])/(?:\.well-known|[A-Za-z0-9._-]+)(?:/[A-Za-z0-9._-]+)*(?<=[A-Za-z0-9_/-])"
+    r"|(?:\.js\.map)"
+    r"|\bAccess-Control-Allow-Origin\s*:\s*\*"
+    r"|\b(?:rua=)"
+    r"|\b(?:"
+    r"Content-Security-Policy-Report-Only"
+    r"|Content-Security-Policy"
+    r"|Strict-Transport-Security"
+    r"|X-Content-Type-Options(?::\s*nosniff)?"
+    r"|X-Frame-Options"
+    r"|Referrer-Policy"
+    r"|Permissions-Policy"
+    r"|Access-Control-Allow-Origin"
+    r"|Access-Control-Allow-Credentials(?:\s*:\s*true)?"
+    r"|X-Powered-By"
+    r"|X-AspNet-Version"
+    r"|Set-Cookie"
+    r"|HttpOnly"
+    r"|SameSite(?:=[A-Za-z]+)?"
+    r"|Secure"
+    r"|frame-ancestors"
+    r"|Clickjacking"
+    r"|OpenAPI"
+    r"|Swagger"
+    r"|GraphQL"
+    r"|TLSv?1\.\d"
+    r"|TLS\s*1\.\d"
+    r"|SSLv\d"
+    r"|CWE-\d+"
+    r"|CVE-\d{4}-\d{4,7}"
+    r"|RFC\s*\d+"
+    r"|DNS\s*TXT"
+    r"|DNS\s*CAA"
+    r"|MTA-STS"
+    r"|STARTTLS"
+    r"|SMTP\s*TLS"
+    r"|SPF|DMARC|DKIM|CAA|CNAME|SAN|CDN|CSP|HSTS|CORS|XSS|CSRF|HTTPS?"
+    r"|PCI-DSS|SOC\s*2"
+    r"|JavaScript|Source\s*Map"
+    r"|SecScan(?:\s*PDF\s*Engine)?"
+    r"|Code\s*Fix"
+    r"|passive_http_hygiene|api_security|js_analyzer|tls_deep_audit"
+    r"|email_security|tech_fingerprint|subfinder|subdomain_takeover_risk"
+    r"|mock-target"
+    r"|_dmarc|_mta-sts|v=spf1|v=DMARC1|v=STSv1|p=none|p=quarantine|p=reject"
+    r")\b"
+    r")"
+)
+_BDI_LTR_TEMPLATE = Markup('<bdi dir="ltr">{}</bdi>')
+_EMPTY_MARKUP = Markup("")
+
+
+def bidi_isolate(value: object) -> Markup:
+    """Safely escape untrusted prose and wrap LTR technical tokens in <bdi dir='ltr'>."""
+    raw = str(value)
+    parts: list[Markup] = []
+    last_end = 0
+    for match in _BIDI_LTR_TOKEN_RE.finditer(raw):
+        start, end = match.span()
+        if start > last_end:
+            parts.append(escape(raw[last_end:start]))
+        parts.append(_BDI_LTR_TEMPLATE.format(match.group(0)))
+        last_end = end
+    if last_end < len(raw):
+        parts.append(escape(raw[last_end:]))
+    return _EMPTY_MARKUP.join(parts)
+
+
 def _create_jinja_env() -> Environment:
-    return Environment(
+    env = Environment(
         loader=FileSystemLoader(str(_TEMPLATES_DIR)),
         autoescape=select_autoescape(["html", "xml"]),
     )
+    env.filters["bidi_isolate"] = bidi_isolate
+    return env
 
 
 def render_report_html(data: ExecutiveReportData) -> str:

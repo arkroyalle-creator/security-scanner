@@ -1,6 +1,45 @@
 """Minimal non-destructive local mock HTTP target for scanner worker E2E testing."""
 
+import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+_INDEX_HTML = (
+    b"<!DOCTYPE html>\n"
+    b'<html lang="en">\n'
+    b"<head>\n"
+    b'  <meta charset="utf-8" />\n'
+    b"  <title>Acme Security Demo Portal</title>\n"
+    b'  <meta name="generator" content="Next.js 15" />\n'
+    b"</head>\n"
+    b"<body>\n"
+    b"  <h1>Acme Security Demo Portal</h1>\n"
+    b"  <p>Mock Target OK</p>\n"
+    b'  <script id="__NEXT_DATA__" type="application/json">'
+    b'{"page":"/","buildId":"demo"}'
+    b"</script>\n"
+    b'  <script src="/static/app.js"></script>\n'
+    b"</body>\n"
+    b"</html>\n"
+)
+
+_APP_JS = (
+    b"/* Acme Security Demo Portal client bundle (non-sensitive mock routes only) */\n"
+    b"async function loadPortalTelemetry() {\n"
+    b'  await fetch("/api/v1/internal/status");\n'
+    b'  await fetch("/api/v1/reports/export");\n'
+    b"}\n"
+    b"//# sourceMappingURL=app.js.map\n"
+)
+
+_APP_JS_MAP = json.dumps(
+    {
+        "version": 3,
+        "file": "app.js",
+        "sources": ["src/dashboard.ts"],
+        "names": [],
+        "mappings": "AAAA",
+    }
+).encode("utf-8")
 
 
 class MockTargetHandler(BaseHTTPRequestHandler):
@@ -11,13 +50,31 @@ class MockTargetHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         if self.path == "/":
-            body = b"<html><head><title>Mock Target</title></head><body>Mock Target OK</body></html>"
+            body = _INDEX_HTML
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
             self.send_header("X-Powered-By", "MockFramework/1.0")
             self.send_header("Set-Cookie", "sid=demo_session_value; Path=/")
             self.send_header("Access-Control-Allow-Origin", "*")
+            self.end_headers()
+            self.wfile.write(body)
+            return
+
+        if self.path == "/static/app.js":
+            body = _APP_JS
+            self.send_response(200)
+            self.send_header("Content-Type", "application/javascript; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+
+        if self.path == "/static/app.js.map":
+            body = _APP_JS_MAP
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
             return

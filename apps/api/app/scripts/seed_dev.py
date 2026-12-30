@@ -47,6 +47,7 @@ async def seed_dev_workspace() -> tuple[uuid.UUID, uuid.UUID, uuid.UUID]:
                     name=DEMO_ORG_NAME,
                     slug=DEMO_ORG_SLUG,
                     plan_tier="pro",
+                    report_language="en",
                     max_domains=10,
                     max_scans_per_month=300,
                 )

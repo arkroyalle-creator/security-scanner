@@ -87,6 +87,7 @@ class AITriageResult(BaseModel):
     code_fix_snippet: str | None = Field(default=None, max_length=2000)
     triage_source: TriageSource
     model_name: str = Field(..., min_length=1)
+    language: ReportLanguage = "en"
 
 
 class BaseAIProvider(ABC):

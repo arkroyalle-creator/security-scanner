@@ -56,6 +56,12 @@ class AITriagePipeline:
         self._provider = provider
         self._metrics = metrics
 
+    async def is_live_provider_ready(self) -> bool:
+        """Return True when a live LLM provider (ollama/gemini) is configured and reachable."""
+        if self._provider is None:
+            return False
+        return await self._provider.is_available()
+
     async def triage_finding(
         self,
         session: AsyncSession,

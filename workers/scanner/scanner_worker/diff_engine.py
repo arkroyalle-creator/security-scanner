@@ -43,6 +43,8 @@ async def persist_scan_results(
             ip_addresses=list(asset.ip_addresses),
             ports=list(asset.ports),
             tech_stack=list(asset.tech_stack),
+            http_status=asset.http_status,
+            page_title=asset.page_title,
             tls_issuer=asset.tls_issuer,
             tls_expires_at=asset.tls_expires_at,
             is_active=True,
@@ -55,6 +57,14 @@ async def persist_scan_results(
                 "ip_addresses": list(asset.ip_addresses),
                 "ports": list(asset.ports),
                 "tech_stack": list(asset.tech_stack),
+                "http_status": func.coalesce(
+                    insert_stmt.excluded.http_status,
+                    assets_table.c.http_status,
+                ),
+                "page_title": func.coalesce(
+                    insert_stmt.excluded.page_title,
+                    assets_table.c.page_title,
+                ),
                 "tls_issuer": func.coalesce(
                     insert_stmt.excluded.tls_issuer,
                     assets_table.c.tls_issuer,

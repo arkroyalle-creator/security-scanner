@@ -125,41 +125,6 @@ export function WorkspaceBar({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {connected && (
-            <div className="inline-flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-900/90 px-2.5 py-1">
-              <Languages className="h-3.5 w-3.5 text-cyan-400" />
-              <label
-                htmlFor="ws-report-lang"
-                className="text-[11px] font-medium text-slate-300"
-              >
-                {dict.dashboard.reportLanguageLabel}
-              </label>
-              <select
-                id="ws-report-lang"
-                value={reportLanguage ?? "en"}
-                disabled={reportLanguageSaving || reportLanguage === null}
-                onChange={(e) =>
-                  onChangeReportLanguage(e.target.value as ReportLanguage)
-                }
-                className="rounded-md border border-slate-700 bg-slate-950 px-2 py-0.5 text-xs font-medium text-slate-100 focus:border-cyan-500/70 focus:outline-none disabled:opacity-50"
-              >
-                <option value="en">English (EN)</option>
-                <option value="ckb">کوردی (CKB)</option>
-                <option value="ar">العربية (AR)</option>
-              </select>
-              {reportLanguageSaving && (
-                <span className="text-[11px] text-cyan-300">
-                  {dict.dashboard.reportLanguageSaving}
-                </span>
-              )}
-              {!reportLanguageSaving && reportLanguageSaved && (
-                <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-emerald-400">
-                  <Check className="h-3 w-3" />
-                  {dict.dashboard.reportLanguageSaved}
-                </span>
-              )}
-            </div>
-          )}
           <button
             type="button"
             onClick={() => setExpanded((prev) => !prev)}
@@ -384,6 +349,49 @@ export function WorkspaceBar({
               <span>Connect Workspace</span>
             </button>
           </div>
+
+          {connected && (
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-800/80 pt-4">
+              <div className="space-y-0.5">
+                <label
+                  htmlFor="ws-report-lang"
+                  className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-200"
+                >
+                  <Languages className="h-3.5 w-3.5 text-cyan-400" />
+                  <span>{dict.dashboard.reportLanguageLabel}</span>
+                </label>
+                <p className="text-[11px] text-slate-500">
+                  {dict.dashboard.reportLanguageHelper}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <select
+                  id="ws-report-lang"
+                  value={reportLanguage ?? "en"}
+                  disabled={reportLanguageSaving || reportLanguage === null}
+                  onChange={(e) =>
+                    onChangeReportLanguage(e.target.value as ReportLanguage)
+                  }
+                  className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs font-medium text-slate-100 focus:border-cyan-500/70 focus:outline-none disabled:opacity-50"
+                >
+                  <option value="en">English (Default)</option>
+                  <option value="ckb">Kurdish (Sorani)</option>
+                  <option value="ar">Arabic</option>
+                </select>
+                {reportLanguageSaving && (
+                  <span className="text-[11px] text-cyan-300">
+                    {dict.dashboard.reportLanguageSaving}
+                  </span>
+                )}
+                {!reportLanguageSaving && reportLanguageSaved && (
+                  <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-emerald-400">
+                    <Check className="h-3 w-3" />
+                    {dict.dashboard.reportLanguageSaved}
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
         </form>
       )}
     </section>

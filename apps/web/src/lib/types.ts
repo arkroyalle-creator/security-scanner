@@ -166,6 +166,7 @@ export interface AITriagePayload {
   code_fix_snippet: string | null;
   triage_source: TriageSource | string;
   model_name: string;
+  language?: ReportLanguage | string;
 }
 
 export interface FindingEventRecord {
