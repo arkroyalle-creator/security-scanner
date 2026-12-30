@@ -251,3 +251,99 @@ export interface OrgSettingsRecord {
   max_domains: number;
   max_scans_per_month: number;
 }
+
+export interface AssetItem {
+  id: string;
+  domain_id: string;
+  asset_type: string;
+  value: string;
+  hostname: string;
+  ip_addresses: string[];
+  ports: number[];
+  http_status: number | null;
+  page_title: string | null;
+  tech_stack: string[];
+  tls_issuer: string | null;
+  tls_expires_at: string | null;
+  tls_days_remaining: number | null;
+  is_active: boolean;
+  first_seen_at: string;
+  last_seen_at: string;
+}
+
+export interface AssetInventorySummary {
+  total_assets: number;
+  active_assets: number;
+  expiring_tls_soon: number;
+  unique_technologies: string[];
+}
+
+export interface AssetInventoryResponse {
+  domain_id: string;
+  hostname: string;
+  summary: AssetInventorySummary;
+  items: AssetItem[];
+  next_cursor: string | null;
+}
+
+export interface SeverityBreakdown {
+  critical: number;
+  high: number;
+  medium: number;
+  low: number;
+  info: number;
+}
+
+export interface TrendPoint {
+  scan_job_id: string;
+  completed_at: string;
+  trigger_type: string;
+  security_score: number;
+  score_delta: number;
+  new_findings: number;
+  fixed_findings: number;
+  persisting_findings: number;
+  reopened_findings: number;
+}
+
+export interface DomainTrendsResponse {
+  domain_id: string;
+  hostname: string;
+  current_score: number | null;
+  latest_delta: number | null;
+  total_completed_scans: number;
+  open_severity_breakdown: SeverityBreakdown;
+  points: TrendPoint[];
+}
+
+export type ApiKeyScope =
+  | "scans:trigger"
+  | "scans:read"
+  | "findings:read"
+  | "findings:write"
+  | "domains:read"
+  | "reports:read";
+
+export interface ApiKeyItem {
+  id: string;
+  organization_id: string;
+  name: string;
+  key_prefix: string;
+  scopes: string[];
+  last_used_at: string | null;
+  revoked_at: string | null;
+  created_at: string;
+}
+
+export interface ApiKeyCreateRequest {
+  name: string;
+  scopes: ApiKeyScope[];
+}
+
+export interface ApiKeyCreateResponse extends ApiKeyItem {
+  plaintext_key: string;
+}
+
+export interface ApiKeyListResponse {
+  items: ApiKeyItem[];
+}

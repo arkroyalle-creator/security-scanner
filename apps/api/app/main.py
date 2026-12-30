@@ -9,6 +9,7 @@ from http import HTTPStatus
 
 import structlog
 from fastapi import FastAPI, Request, Response, status
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -224,6 +225,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "Content-Disposition",
         ],
     )
+
+    async def validation_error_handler(request: Request, exc: Exception) -> JSONResponse:
+        if not isinstance(exc, RequestValidationError):
+            raise exc
+        errors = exc.errors()
+        if errors:
+            first = errors[0]
+            loc = ".".join(str(part) for part in first.get("loc", ()))
+            msg = str(first.get("msg", "Request validation failed."))
+            detail = f"{loc}: {msg}" if loc else msg
+        else:
+            detail = "Request validation failed."
+        return _problem_response(
+            request,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            problem_type="urn:secscan:error:validation-error",
+            title="Validation Error",
+            detail=detail,
+        )
 
     async def http_exception_handler(request: Request, exc: Exception) -> JSONResponse:
         if not isinstance(exc, StarletteHTTPException):
@@ -441,6 +461,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             detail="An internal server error occurred.",
         )
 
+    app.add_exception_handler(RequestValidationError, validation_error_handler)
     app.add_exception_handler(StarletteHTTPException, http_exception_handler)
     app.add_exception_handler(AuthenticationError, authentication_error_handler)
     app.add_exception_handler(RateLimitExceededError, rate_limit_handler)

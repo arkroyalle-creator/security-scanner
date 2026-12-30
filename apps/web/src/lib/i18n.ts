@@ -34,14 +34,107 @@ export interface Dictionary {
     title: string;
     subtitle: string;
     tabDomains: string;
+    tabAssets: string;
     tabScans: string;
     tabFindings: string;
     tabNotifications: string;
+    tabApiKeys: string;
     connectTitle: string;
     connectPrompt: string;
     reportLanguageLabel: string;
     reportLanguageSaving: string;
     reportLanguageSaved: string;
+  };
+  assets: {
+    title: string;
+    subtitle: string;
+    kpiTotal: string;
+    kpiActive: string;
+    kpiExpiringTls: string;
+    kpiTechnologies: string;
+    searchPlaceholder: string;
+    activeOnly: string;
+    allTechnologies: string;
+    refresh: string;
+    loadMore: string;
+    emptyTitle: string;
+    emptySubtitle: string;
+    noDomains: string;
+    colHost: string;
+    colStatus: string;
+    colIps: string;
+    colTech: string;
+    colTls: string;
+    colLastSeen: string;
+    tlsValid: string;
+    tlsExpiring: string;
+    tlsExpired: string;
+    tlsNone: string;
+    daysSuffix: string;
+    inactiveBadge: string;
+  };
+  trends: {
+    title: string;
+    subtitle: string;
+    gradeLabel: string;
+    completedScans: string;
+    deltaLabel: string;
+    emptyTitle: string;
+    emptySubtitle: string;
+    singlePointHint: string;
+    selectedScanLabel: string;
+    newLabel: string;
+    fixedLabel: string;
+    persistingLabel: string;
+    reopenedLabel: string;
+    openBreakdown: string;
+    critical: string;
+    high: string;
+    medium: string;
+    low: string;
+    info: string;
+  };
+  apiKeys: {
+    title: string;
+    subtitle: string;
+    nameLabel: string;
+    namePlaceholder: string;
+    scopesLabel: string;
+    createButton: string;
+    creatingButton: string;
+    refresh: string;
+    revealTitle: string;
+    revealWarning: string;
+    copyButton: string;
+    copiedButton: string;
+    dismissButton: string;
+    emptyTitle: string;
+    emptySubtitle: string;
+    colName: string;
+    colPrefix: string;
+    colScopes: string;
+    colStatus: string;
+    colLastUsed: string;
+    colCreated: string;
+    colActions: string;
+    statusActive: string;
+    statusRevoked: string;
+    neverUsed: string;
+    revokeButton: string;
+    confirmRevokeButton: string;
+    cancelButton: string;
+    scopeError: string;
+    loadError: string;
+    createError: string;
+    revokeError: string;
+    scopes: {
+      "scans:trigger": string;
+      "scans:read": string;
+      "findings:read": string;
+      "findings:write": string;
+      "domains:read": string;
+      "reports:read": string;
+    };
   };
 }
 
@@ -87,17 +180,117 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
     dashboard: {
       title: "Security Operations Dashboard",
       subtitle:
-        "Manage verified domains, orchestrate scans, triage AI-enriched findings, download executive PDFs, and configure encrypted alerts.",
+        "Manage verified domains, explore attack surface assets, track score trends, triage AI-enriched findings, and manage API keys.",
       tabDomains: "Domains",
+      tabAssets: "Assets",
       tabScans: "Scans & PDFs",
       tabFindings: "Findings & AI Triage",
       tabNotifications: "Notifications",
+      tabApiKeys: "API Keys",
       connectTitle: "Workspace Connection",
       connectPrompt:
         "Enter your Organization UUID and either a Supabase Bearer JWT or Local Dev X-User-ID above to load tenant data.",
       reportLanguageLabel: "PDF Report Language",
       reportLanguageSaving: "Saving...",
       reportLanguageSaved: "Saved",
+    },
+    assets: {
+      title: "Attack Surface Asset Inventory",
+      subtitle:
+        "Discovered subdomains, HTTP services, API endpoints, technology stacks, and TLS expiry posture.",
+      kpiTotal: "Total Assets",
+      kpiActive: "Active Hosts",
+      kpiExpiringTls: "TLS Expiring <=30d",
+      kpiTechnologies: "Technologies Detected",
+      searchPlaceholder: "Search hostname or endpoint...",
+      activeOnly: "Active Only",
+      allTechnologies: "All Tech",
+      refresh: "Refresh",
+      loadMore: "Load More Assets",
+      emptyTitle: "No assets discovered yet.",
+      emptySubtitle:
+        "Run a scan on this domain to populate subdomains, HTTP services, and technology fingerprints.",
+      noDomains: "No domains available",
+      colHost: "Host / Endpoint",
+      colStatus: "HTTP",
+      colIps: "IP Addresses",
+      colTech: "Tech Stack",
+      colTls: "TLS Certificate",
+      colLastSeen: "Last Seen",
+      tlsValid: "Valid",
+      tlsExpiring: "Expiring Soon",
+      tlsExpired: "Expired",
+      tlsNone: "No TLS",
+      daysSuffix: "d",
+      inactiveBadge: "Inactive",
+    },
+    trends: {
+      title: "Security Score Trend & Diff Analytics",
+      subtitle: "Chronological completed scan posture and finding lifecycle deltas",
+      gradeLabel: "Grade",
+      completedScans: "completed scans",
+      deltaLabel: "Latest delta",
+      emptyTitle: "No completed scans to plot yet.",
+      emptySubtitle:
+        "Complete at least one scan on this domain to unlock historical score trajectory and diff analytics.",
+      singlePointHint:
+        "Baseline recorded — run another scan to begin tracking score progression.",
+      selectedScanLabel: "Selected Scan",
+      newLabel: "New",
+      fixedLabel: "Fixed",
+      persistingLabel: "Persisting",
+      reopenedLabel: "Reopened",
+      openBreakdown: "Open findings",
+      critical: "Critical",
+      high: "High",
+      medium: "Medium",
+      low: "Low",
+      info: "Info",
+    },
+    apiKeys: {
+      title: "Scoped API Keys",
+      subtitle:
+        "Generate SHA-256 hashed programmatic keys for CI/CD scan triggers and read-only reporting integrations (Admin / Owner).",
+      nameLabel: "Key Name",
+      namePlaceholder: "e.g. GitHub Actions CI Trigger",
+      scopesLabel: "Allowed Scopes",
+      createButton: "Create API Key",
+      creatingButton: "Creating...",
+      refresh: "Refresh",
+      revealTitle: "Copy Your New API Key Now",
+      revealWarning:
+        "This plaintext secret is shown exactly once and is never stored in browser storage. Save it securely before dismissing.",
+      copyButton: "Copy Key",
+      copiedButton: "Copied!",
+      dismissButton: "Dismiss & Clear",
+      emptyTitle: "No API keys created yet.",
+      emptySubtitle:
+        "Create a scoped key above to automate verified domain scans from CI/CD pipelines.",
+      colName: "Name",
+      colPrefix: "Prefix",
+      colScopes: "Scopes",
+      colStatus: "Status",
+      colLastUsed: "Last Used",
+      colCreated: "Created",
+      colActions: "Actions",
+      statusActive: "Active",
+      statusRevoked: "Revoked",
+      neverUsed: "Never",
+      revokeButton: "Revoke",
+      confirmRevokeButton: "Confirm Revoke",
+      cancelButton: "Cancel",
+      scopeError: "Select at least one permission scope.",
+      loadError: "Failed to load API keys.",
+      createError: "Failed to create API key.",
+      revokeError: "Failed to revoke API key.",
+      scopes: {
+        "scans:trigger": "Trigger Scans",
+        "scans:read": "Read Scans",
+        "findings:read": "Read Findings",
+        "findings:write": "Triage Findings",
+        "domains:read": "Read Domains",
+        "reports:read": "Download Reports",
+      },
     },
   },
   ckb: {
@@ -141,17 +334,117 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
     dashboard: {
       title: "داشبۆردی کارگێڕی ئاسایش",
       subtitle:
-        "دۆمەینە پشتڕاستکراوەکان بەڕێوە ببە، پشکنینەکان کارپێبکە، کێشەکان بە AI شیبکەرەوە و ڕاپۆرتی PDF دابەزێنە.",
+        "دۆمەینە پشتڕاستکراوەکان و ئەسێتەکان بەڕێوە ببە، ڕەوتی نمرە ببینە، کێشەکان بە AI شیبکەرەوە و کلیلەکانی API کۆنترۆڵ بکە.",
       tabDomains: "دۆمەینەکان",
+      tabAssets: "ئەسێتەکان",
       tabScans: "پشکنین و PDF",
       tabFindings: "دۆزراوەکان و AI",
       tabNotifications: "ئاگادارکردنەوەکان",
+      tabApiKeys: "کلیلەکانی API",
       connectTitle: "پەیوەندی بە وۆرکسپەیس",
       connectPrompt:
         "تکایە ناسنامەی ڕێکخراو (Organization UUID) و تۆکنی JWT یان X-User-IDـی گەشەپێدان بنووسە بۆ هێنانی داتاکان.",
       reportLanguageLabel: "زمانی ڕاپۆرتی PDF",
       reportLanguageSaving: "پاشەکەوت دەکرێت...",
       reportLanguageSaved: "پاشەکەوتکرا",
+    },
+    assets: {
+      title: "تۆماری ئەسێتەکانی ڕووبەری هێرش",
+      subtitle:
+        "سەبدۆمەینە دۆزراوەکان، خزمەتگوزارییەکانی HTTP، خاڵەکانی API، تەکنەلۆژیاکان و دۆخی بڕوانامەی TLS.",
+      kpiTotal: "کۆی ئەسێتەکان",
+      kpiActive: "خزمەتگوزاری چالاک",
+      kpiExpiringTls: "TLS نزیک بە بەسەرچوون (<=30 ڕۆژ)",
+      kpiTechnologies: "تەکنەلۆژیای دۆزراوە",
+      searchPlaceholder: "گەڕان بەدوای هۆست یان ناونیشان...",
+      activeOnly: "تەنها چالاکەکان",
+      allTechnologies: "هەموو تەکنەلۆژیاکان",
+      refresh: "نوێکردنەوە",
+      loadMore: "بارکردنی زیاتر",
+      emptyTitle: "هیچ ئەسێتێک هێشتا نەدۆزراوەتەوە.",
+      emptySubtitle:
+        "پشکنینێک لەسەر ئەم دۆمەینە ئەنجام بدە بۆ تۆمارکردنی سەبدۆمەین و تەکنەلۆژیاکان.",
+      noDomains: "هیچ دۆمەینێک بەردەست نییە",
+      colHost: "هۆست / ناونیشان",
+      colStatus: "HTTP",
+      colIps: "ناونیشانی IP",
+      colTech: "تەکنەلۆژیا",
+      colTls: "بڕوانامەی TLS",
+      colLastSeen: "دوایین بینین",
+      tlsValid: "تەندروست",
+      tlsExpiring: "نزیک بە بەسەرچوون",
+      tlsExpired: "بەسەرچووە",
+      tlsNone: "بێ TLS",
+      daysSuffix: " ڕۆژ",
+      inactiveBadge: "ناچالاک",
+    },
+    trends: {
+      title: "ڕەوتی نمرەی ئاسایش و گۆڕانکارییەکان",
+      subtitle: "مێژووی پشکنینە تەواوبووەکان و گۆڕانکارییەکانی دۆزراوەکان",
+      gradeLabel: "پلە",
+      completedScans: "پشکنینی تەواوبوو",
+      deltaLabel: "دوایین گۆڕانکاری",
+      emptyTitle: "هێشتا هیچ پشکنینێکی تەواوبوو بۆ نەخشەکردن نییە.",
+      emptySubtitle:
+        "لانیکەم پشکنینێک لەسەر ئەم دۆمەینە تەواو بکە بۆ بینینی ڕەوتی نمرە و گۆڕانکارییەکان.",
+      singlePointHint:
+        "خاڵی بنەڕەتی تۆمارکرا — پشکنینێکی دیکە ئەنجام بدە بۆ بەراوردکردنی گۆڕانکاری نمرە.",
+      selectedScanLabel: "پشکنینی هەڵبژێردراو",
+      newLabel: "نوێ",
+      fixedLabel: "چاککراوە",
+      persistingLabel: "بەردەوام",
+      reopenedLabel: "دووبارە کراوەتەوە",
+      openBreakdown: "دۆزراوە کراوەکان",
+      critical: "زۆر بەرز",
+      high: "بەرز",
+      medium: "مامناوەند",
+      low: "نزم",
+      info: "زانیاری",
+    },
+    apiKeys: {
+      title: "کلیلەکانی API بە سنووری دەسەڵات",
+      subtitle:
+        "دروستکردنی کلیلی هاشکراو بە SHA-256 بۆ کارپێکردنی خۆکاری پشکنین لە CI/CD (بەڕێوەبەر / خاوەن).",
+      nameLabel: "ناوی کلیل",
+      namePlaceholder: "نموونە: GitHub Actions CI Trigger",
+      scopesLabel: "دەسەڵاتە ڕێگەپێدراوەکان",
+      createButton: "دروستکردنی کلیلی API",
+      creatingButton: "دروست دەکرێت...",
+      refresh: "نوێکردنەوە",
+      revealTitle: "کلیلە نوێیەکەت ئێستا کۆپی بکە",
+      revealWarning:
+        "ئەم کلیلە تەنها یەک جار پیشان دەدرێت و هەرگیز لە یادگەی وێبگەڕدا هەڵناگیرێت. پێش داخستن بە سەلامەتی بیپارێزە.",
+      copyButton: "کۆپیکردن",
+      copiedButton: "کۆپیکرا!",
+      dismissButton: "داخستن و سڕینەوە",
+      emptyTitle: "هێشتا هیچ کلیلێکی API دروست نەکراوە.",
+      emptySubtitle:
+        "کلیلێکی سنووردار لە سەرەوە دروست بکە بۆ پەیوەندیکردنی سیستەمی CI/CD.",
+      colName: "ناو",
+      colPrefix: "پێشگر",
+      colScopes: "دەسەڵاتەکان",
+      colStatus: "دۆخ",
+      colLastUsed: "دوایین بەکارهێنان",
+      colCreated: "بەرواری دروستکردن",
+      colActions: "کردارەکان",
+      statusActive: "چالاک",
+      statusRevoked: "هەڵوەشاوەتەوە",
+      neverUsed: "هەرگیز",
+      revokeButton: "هەڵوەشاندنەوە",
+      confirmRevokeButton: "دڵنیاکردنەوە",
+      cancelButton: "پاشگەزبوونەوە",
+      scopeError: "لانیکەم یەک دەسەڵات هەڵبژێرە.",
+      loadError: "هێنانی کلیلەکانی API سەرکەوتوو نەبوو.",
+      createError: "دروستکردنی کلیلی API سەرکەوتوو نەبوو.",
+      revokeError: "هەڵوەشاندنەوەی کلیلی API سەرکەوتوو نەبوو.",
+      scopes: {
+        "scans:trigger": "دەستپێکردنی پشکنین",
+        "scans:read": "خوێندنەوەی پشکنینەکان",
+        "findings:read": "خوێندنەوەی دۆزراوەکان",
+        "findings:write": "دەستکاریکردنی دۆخی دۆزراوەکان",
+        "domains:read": "خوێندنەوەی دۆمەینەکان",
+        "reports:read": "دابەزاندنی ڕاپۆرتەکان",
+      },
     },
   },
 };

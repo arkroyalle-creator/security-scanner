@@ -1,10 +1,19 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Bell, FileText, Globe, ShieldAlert } from "lucide-react";
+import {
+  Bell,
+  FileText,
+  Globe,
+  KeyRound,
+  Layers,
+  ShieldAlert,
+} from "lucide-react";
 
 import { ErrorBanner } from "@/components/ErrorBanner";
 import { useLanguage } from "@/components/LanguageProvider";
+import { ApiKeysTab } from "@/components/dashboard/ApiKeysTab";
+import { AssetsTab } from "@/components/dashboard/AssetsTab";
 import { DomainsTab } from "@/components/dashboard/DomainsTab";
 import { FindingsTab } from "@/components/dashboard/FindingsTab";
 import { NotificationsTab } from "@/components/dashboard/NotificationsTab";
@@ -22,7 +31,13 @@ import type {
   WorkspaceCredentials,
 } from "@/lib/types";
 
-type DashboardTabId = "domains" | "scans" | "findings" | "notifications";
+type DashboardTabId =
+  | "domains"
+  | "assets"
+  | "scans"
+  | "findings"
+  | "notifications"
+  | "api_keys";
 
 const SESSION_STORAGE_KEY = "secscan_workspace_session";
 
@@ -174,9 +189,11 @@ export function DashboardShell() {
     icon: typeof Globe;
   }[] = [
     { id: "domains", label: dict.dashboard.tabDomains, icon: Globe },
+    { id: "assets", label: dict.dashboard.tabAssets, icon: Layers },
     { id: "scans", label: dict.dashboard.tabScans, icon: FileText },
     { id: "findings", label: dict.dashboard.tabFindings, icon: ShieldAlert },
     { id: "notifications", label: dict.dashboard.tabNotifications, icon: Bell },
+    { id: "api_keys", label: dict.dashboard.tabApiKeys, icon: KeyRound },
   ];
 
   return (
@@ -252,6 +269,8 @@ export function DashboardShell() {
           onRefresh={refreshDomains}
           onScanTriggered={() => setScanRefreshSignal((n) => n + 1)}
         />
+      ) : activeTab === "assets" ? (
+        <AssetsTab credentials={credentials} domains={domains} />
       ) : activeTab === "scans" ? (
         <ScansTab
           credentials={credentials}
@@ -260,8 +279,10 @@ export function DashboardShell() {
         />
       ) : activeTab === "findings" ? (
         <FindingsTab credentials={credentials} domains={domains} />
-      ) : (
+      ) : activeTab === "notifications" ? (
         <NotificationsTab credentials={credentials} />
+      ) : (
+        <ApiKeysTab credentials={credentials} />
       )}
     </div>
   );

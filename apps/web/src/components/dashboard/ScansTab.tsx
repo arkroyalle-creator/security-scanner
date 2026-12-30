@@ -11,6 +11,7 @@ import {
 
 import { ErrorBanner } from "@/components/ErrorBanner";
 import { StatusBadge } from "@/components/StatusBadge";
+import { ScoreTrendChart } from "@/components/dashboard/ScoreTrendChart";
 import {
   ApiError,
   cancelScan,
@@ -41,6 +42,7 @@ export function ScansTab({
   const [error, setError] = useState<ApiError | Error | null>(null);
 
   const domainById = new Map(domains.map((d) => [d.id, d.hostname]));
+  const trendDomainId = domainFilter || domains[0]?.id || "";
 
   const fetchScans = useCallback(async () => {
     setLoading(true);
@@ -131,6 +133,14 @@ export function ScansTab({
       </div>
 
       {error && <ErrorBanner error={error} onDismiss={() => setError(null)} />}
+
+      {trendDomainId && (
+        <ScoreTrendChart
+          credentials={credentials}
+          domainId={trendDomainId}
+          refreshSignal={refreshSignal}
+        />
+      )}
 
       {loading && scans.length === 0 ? (
         <div className="h-40 animate-pulse rounded-2xl border border-slate-800 bg-slate-900/50" />

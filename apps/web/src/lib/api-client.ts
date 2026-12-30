@@ -1,9 +1,14 @@
 import type {
+  ApiKeyCreateRequest,
+  ApiKeyCreateResponse,
+  ApiKeyListResponse,
+  AssetInventoryResponse,
   ChannelType,
   DomainCreateResponse,
-  DomainListResponse,
-  DomainVerifyResponse,
   DomainFindingsListResponse,
+  DomainListResponse,
+  DomainTrendsResponse,
+  DomainVerifyResponse,
   FindingDetailResponse,
   FindingSeverity,
   FindingStatus,
@@ -455,4 +460,94 @@ export async function updateOrgSettings(
     creds,
     body: { report_language: reportLanguage },
   });
+}
+
+// ---------------------------------------------------------------------------
+// Attack Surface Asset Inventory (EASM)
+// ---------------------------------------------------------------------------
+
+export async function listDomainAssets(
+  creds: WorkspaceCredentials,
+  domainId: string,
+  params: {
+    isActive?: boolean;
+    tech?: string;
+    q?: string;
+    cursor?: string;
+    limit?: number;
+  } = {},
+): Promise<AssetInventoryResponse> {
+  const orgId = encodeURIComponent(creds.organizationId.trim());
+  const search = new URLSearchParams();
+  if (params.isActive !== undefined) {
+    search.set("is_active", String(params.isActive));
+  }
+  if (params.tech?.trim()) {
+    search.set("tech", params.tech.trim());
+  }
+  if (params.q?.trim()) {
+    search.set("q", params.q.trim());
+  }
+  if (params.cursor) {
+    search.set("cursor", params.cursor);
+  }
+  search.set("limit", String(params.limit ?? 25));
+
+  return requestJson<AssetInventoryResponse>(
+    `/api/v1/orgs/${orgId}/domains/${encodeURIComponent(domainId)}/assets?${search.toString()}`,
+    { creds },
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Domain Security Score Trends & Diff Analytics
+// ---------------------------------------------------------------------------
+
+export async function getDomainTrends(
+  creds: WorkspaceCredentials,
+  domainId: string,
+  limit = 12,
+): Promise<DomainTrendsResponse> {
+  const orgId = encodeURIComponent(creds.organizationId.trim());
+  const search = new URLSearchParams({ limit: String(limit) });
+  return requestJson<DomainTrendsResponse>(
+    `/api/v1/orgs/${orgId}/domains/${encodeURIComponent(domainId)}/trends?${search.toString()}`,
+    { creds },
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Scoped Programmatic API Keys
+// ---------------------------------------------------------------------------
+
+export async function listApiKeys(
+  creds: WorkspaceCredentials,
+): Promise<ApiKeyListResponse> {
+  const orgId = encodeURIComponent(creds.organizationId.trim());
+  return requestJson<ApiKeyListResponse>(`/api/v1/orgs/${orgId}/api-keys`, {
+    creds,
+  });
+}
+
+export async function createApiKey(
+  creds: WorkspaceCredentials,
+  payload: ApiKeyCreateRequest,
+): Promise<ApiKeyCreateResponse> {
+  const orgId = encodeURIComponent(creds.organizationId.trim());
+  return requestJson<ApiKeyCreateResponse>(`/api/v1/orgs/${orgId}/api-keys`, {
+    method: "POST",
+    creds,
+    body: payload,
+  });
+}
+
+export async function revokeApiKey(
+  creds: WorkspaceCredentials,
+  keyId: string,
+): Promise<void> {
+  const orgId = encodeURIComponent(creds.organizationId.trim());
+  return requestJson<void>(
+    `/api/v1/orgs/${orgId}/api-keys/${encodeURIComponent(keyId)}`,
+    { method: "DELETE", creds },
+  );
 }

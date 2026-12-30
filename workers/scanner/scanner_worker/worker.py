@@ -899,6 +899,13 @@ async def run_scan_job(
                 error_message = redact_text("; ".join(plugin_errors), max_length=500)
 
             completed_at = datetime.now(UTC)
+            persisted_summary = {
+                **summary,
+                "new_findings": diff_stats["detected"],
+                "fixed_findings": diff_stats["resolved"],
+                "persisting_findings": diff_stats["persisting"],
+                "reopened_findings": diff_stats["reopened"],
+            }
             await session.execute(
                 update(scan_jobs_table)
                 .where(
@@ -908,7 +915,7 @@ async def run_scan_job(
                 .values(
                     status=final_status,
                     score=score,
-                    findings_summary=summary,
+                    findings_summary=persisted_summary,
                     error_code=error_code,
                     error_message=error_message,
                     completed_at=completed_at,

@@ -6,7 +6,16 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Text, UniqueConstraint, text
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Integer,
+    Text,
+    UniqueConstraint,
+    text,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -67,6 +76,13 @@ class Asset(Base):
         nullable=False,
         default=list,
         server_default=text("'[]'::jsonb"),
+    )
+    http_status: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    page_title: Mapped[str | None] = mapped_column(Text, nullable=True)
+    tls_issuer: Mapped[str | None] = mapped_column(Text, nullable=True)
+    tls_expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
     )
     is_active: Mapped[bool] = mapped_column(
         Boolean,
