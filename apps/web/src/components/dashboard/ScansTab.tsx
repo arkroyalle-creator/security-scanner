@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -10,6 +11,7 @@ import {
   FileCode2,
   FileText,
   GitCompareArrows,
+  Link2,
   Loader2,
   Radio,
   RefreshCw,
@@ -25,8 +27,10 @@ import { SeverityBadge } from "@/components/SeverityBadge";
 import { StatusBadge } from "@/components/StatusBadge";
 import { ScoreTrendChart } from "@/components/dashboard/ScoreTrendChart";
 import {
+  API_BASE_URL,
   ApiError,
   cancelScan,
+  createSignedReportLink,
   downloadScanReportPdf,
   downloadScanSarif,
   getScanDiff,
@@ -82,6 +86,10 @@ export function ScansTab({
   const [domainFilter, setDomainFilter] = useState<string>("");
   const [loading, setLoading] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [copiedShareScanId, setCopiedShareScanId] = useState<string | null>(
+    null,
+  );
+  const shareResetTimerRef = useRef<number | null>(null);
   const [error, setError] = useState<ApiError | Error | null>(null);
   const [completedTick, setCompletedTick] = useState(0);
   const prevStatusesRef = useRef<Map<string, string>>(new Map());
@@ -156,6 +164,14 @@ export function ScansTab({
   }, [hasActiveScans, fetchScans]);
 
   useEffect(() => {
+    return () => {
+      if (shareResetTimerRef.current !== null) {
+        window.clearTimeout(shareResetTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
     if (!diffOpen) return;
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape") {
@@ -226,6 +242,42 @@ export function ScansTab({
     } catch (err) {
       setError(
         err instanceof Error ? err : new Error("PDF report download failed."),
+      );
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function handleShareLink(scanId: string) {
+    setBusyAction(`share:${scanId}`);
+    setError(null);
+    try {
+      const res = await createSignedReportLink(
+        credentials.organizationId,
+        scanId,
+        credentials,
+        900,
+      );
+      const fullUrl = res.download_url.startsWith("/")
+        ? `${API_BASE_URL}${res.download_url}`
+        : res.download_url;
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(fullUrl);
+      }
+      setCopiedShareScanId(scanId);
+      if (shareResetTimerRef.current !== null) {
+        window.clearTimeout(shareResetTimerRef.current);
+      }
+      shareResetTimerRef.current = window.setTimeout(() => {
+        setCopiedShareScanId((current) =>
+          current === scanId ? null : current,
+        );
+      }, 4000);
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err
+          : new Error("Failed to mint signed report share link."),
       );
     } finally {
       setBusyAction(null);
@@ -466,6 +518,33 @@ export function ScansTab({
                             <span>{dict.scans.cancel}</span>
                           </button>
                         )}
+                        {canDownloadPdf && (
+                          <button
+                            type="button"
+                            disabled={rowBusy}
+                            onClick={() => void handleShareLink(scan.id)}
+                            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors disabled:opacity-50 ${
+                              copiedShareScanId === scan.id
+                                ? "border-emerald-400/60 bg-emerald-500/20 text-emerald-200"
+                                : "border-purple-500/40 bg-purple-500/15 text-purple-200 hover:bg-purple-500/25"
+                            }`}
+                          >
+                            {busyAction === `share:${scan.id}` ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : copiedShareScanId === scan.id ? (
+                              <Check className="h-3.5 w-3.5" />
+                            ) : (
+                              <Link2 className="h-3.5 w-3.5" />
+                            )}
+                            <span>
+                              {busyAction === `share:${scan.id}`
+                                ? dict.scans.sharingLink
+                                : copiedShareScanId === scan.id
+                                  ? dict.scans.shareLinkCopied
+                                  : dict.scans.shareLink}
+                            </span>
+                          </button>
+                        )}
                         {canDownloadSarif && (
                           <button
                             type="button"
@@ -493,6 +572,33 @@ export function ScansTab({
                               {isDownloadingPdf
                                 ? dict.scans.downloading
                                 : dict.scans.downloadPdf}
+                            </span>
+                          </button>
+                        )}
+                        {canDownloadPdf && (
+                          <button
+                            type="button"
+                            disabled={rowBusy}
+                            onClick={() => void handleShareLink(scan.id)}
+                            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors disabled:opacity-50 ${
+                              copiedShareScanId === scan.id
+                                ? "border-emerald-400/60 bg-emerald-500/20 text-emerald-200"
+                                : "border-purple-500/40 bg-purple-500/15 text-purple-200 hover:bg-purple-500/25"
+                            }`}
+                          >
+                            {busyAction === `share:${scan.id}` ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : copiedShareScanId === scan.id ? (
+                              <Check className="h-3.5 w-3.5" />
+                            ) : (
+                              <Link2 className="h-3.5 w-3.5" />
+                            )}
+                            <span>
+                              {busyAction === `share:${scan.id}`
+                                ? dict.scans.sharingLink
+                                : copiedShareScanId === scan.id
+                                  ? dict.scans.shareLinkCopied
+                                  : dict.scans.shareLink}
                             </span>
                           </button>
                         )}

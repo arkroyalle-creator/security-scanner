@@ -17,14 +17,18 @@ from app.schemas.scan import (
     ScanJobResponse,
     ScanListResponse,
     ScanTriggerRequest,
+    SignedReportLinkRequest,
+    SignedReportLinkResponse,
     TriggerType,
 )
+from app.services.report_service import ReportService, get_report_service
 from app.services.scan_service import ScanService, get_scan_service
 
 router = APIRouter(prefix="/orgs/{org_id}", tags=["scans"])
 
 _MEMBER_ROLES = ("owner", "admin", "member")
 _SCAN_READ_SCOPES = ("scans:read", "findings:read")
+_REPORT_LINK_SCOPES = ("scans:read", "reports:read")
 
 
 def _extract_client_ip(request: Request) -> str | None:
@@ -199,6 +203,31 @@ async def get_scan_diff(
 ) -> ScanDiffResponse:
     """Return scan-to-scan finding diff and score delta for a completed scan."""
     return await service.get_scan_diff(auth, scan_id=scan_id)
+
+
+@router.post(
+    "/scans/{scan_id}/report-link",
+    response_model=SignedReportLinkResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def create_signed_report_link(
+    scan_id: UUID,
+    request: Request,
+    auth: Annotated[
+        AuthContext,
+        Depends(require_org_role_or_api_key("viewer", _REPORT_LINK_SCOPES)),
+    ],
+    report_service: Annotated[ReportService, Depends(get_report_service)],
+    payload: Annotated[SignedReportLinkRequest | None, Body()] = None,
+) -> SignedReportLinkResponse:
+    """Mint a 15-minute (1-60m) HMAC-SHA256 signed download link for a completed PDF report."""
+    ttl = payload.ttl_seconds if payload is not None else 900
+    return await report_service.mint_signed_report_link(
+        auth,
+        scan_job_id=scan_id,
+        ttl_seconds=ttl,
+        ip_address=_extract_client_ip(request),
+    )
 
 
 @router.post(

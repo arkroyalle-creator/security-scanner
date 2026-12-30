@@ -52,9 +52,26 @@ class Settings(BaseSettings):
     # Reports & Notification Channel Envelope Encryption (v4.0)
     channel_encryption_key: str = Field(default=_DEFAULT_DEV_CHANNEL_ENCRYPTION_KEY)
     reports_dir: str = "/var/lib/secscan/reports"
+    report_storage_dir: str | None = None
+    report_storage_backend: Literal["local", "s3"] = "local"
+    s3_endpoint_url: str | None = None
+    s3_bucket: str | None = None
+    s3_access_key_id: str | None = None
+    s3_secret_access_key: str | None = None
+    s3_region: str = "auto"
+
+    # 15-Minute HMAC-SHA256 Signed Report Share Links (§9)
+    report_signing_secret: str | None = None
+    public_api_base_url: str | None = None
+    public_report_download_rate_limit_per_hour: int = Field(default=30, ge=1, le=10000)
 
     # Strict CORS Origin Allowlist
     cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
+
+    @property
+    def effective_reports_dir(self) -> str:
+        """Resolved local report directory honoring REPORT_STORAGE_DIR or REPORTS_DIR."""
+        return self.report_storage_dir if self.report_storage_dir else self.reports_dir
 
     @property
     def cors_origins_list(self) -> list[str]:
@@ -65,7 +82,18 @@ class Settings(BaseSettings):
             if origin.strip()
         ]
 
-    @field_validator("supabase_jwks_url", "supabase_jwt_issuer", mode="before")
+    @field_validator(
+        "supabase_jwks_url",
+        "supabase_jwt_issuer",
+        "report_storage_dir",
+        "s3_endpoint_url",
+        "s3_bucket",
+        "s3_access_key_id",
+        "s3_secret_access_key",
+        "report_signing_secret",
+        "public_api_base_url",
+        mode="before",
+    )
     @classmethod
     def _empty_str_to_none(cls, value: object) -> object:
         if isinstance(value, str) and not value.strip():
@@ -121,6 +149,22 @@ class Settings(BaseSettings):
             ("https://", "http://")
         ):
             raise ValueError("SUPABASE_JWKS_URL must be an http(s) URL")
+
+        if self.report_storage_backend == "s3":
+            missing_s3 = [
+                name
+                for name, val in (
+                    ("S3_ENDPOINT_URL", self.s3_endpoint_url),
+                    ("S3_BUCKET", self.s3_bucket),
+                    ("S3_ACCESS_KEY_ID", self.s3_access_key_id),
+                    ("S3_SECRET_ACCESS_KEY", self.s3_secret_access_key),
+                )
+                if not val
+            ]
+            if missing_s3:
+                raise ValueError(
+                    "REPORT_STORAGE_BACKEND='s3' requires: " + ", ".join(missing_s3)
+                )
 
         if self.env != "development":
             if not self.supabase_jwks_url:

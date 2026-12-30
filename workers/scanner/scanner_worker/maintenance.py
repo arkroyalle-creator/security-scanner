@@ -22,7 +22,12 @@ from scanner_worker.db import (
     scan_jobs_table,
 )
 from scanner_worker.logging import get_logger
-from scanner_worker.reporting import LocalFileReportStorage, ReportStorageProtocol
+from scanner_worker.reporting import (
+    LocalFileReportStorage,
+    ReportStorageBackend,
+    ReportStorageProtocol,
+    build_worker_report_storage,
+)
 
 logger = get_logger(__name__)
 
@@ -408,7 +413,18 @@ async def run_org_purge_job(
         # Step 2: bucket_cleanup
         if not steps.get("bucket_cleanup"):
             await _update_step("bucket_cleanup")
-            deleted_files = await asyncio.to_thread(report_storage.delete_org_reports, org_uuid)
+            storage_backend: ReportStorageBackend | None = ctx.get("report_storage_backend")
+            if storage_backend is not None:
+                deleted_files = await storage_backend.delete_org_reports(org_uuid)
+            elif settings.report_storage_backend == "s3":
+                deleted_files = await build_worker_report_storage(settings).delete_org_reports(
+                    org_uuid
+                )
+            else:
+                deleted_files = await asyncio.to_thread(
+                    report_storage.delete_org_reports,
+                    org_uuid,
+                )
             await _update_step(
                 "bucket_cleanup",
                 "bucket_cleanup",

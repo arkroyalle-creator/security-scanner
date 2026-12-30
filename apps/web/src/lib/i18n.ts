@@ -120,6 +120,9 @@ export interface Dictionary {
     downloadPdf: string;
     downloadSarif: string;
     viewDiff: string;
+    shareLink: string;
+    sharingLink: string;
+    shareLinkCopied: string;
     downloading: string;
     cancel: string;
     emptyTitle: string;
@@ -531,6 +534,9 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
       downloadPdf: "Download PDF",
       downloadSarif: "Download SARIF",
       viewDiff: "View Diff",
+      shareLink: "Share Link",
+      sharingLink: "Minting...",
+      shareLinkCopied: "Copied (15m)",
       downloading: "Downloading...",
       cancel: "Cancel",
       emptyTitle: "No scans recorded yet.",
@@ -956,6 +962,9 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
       downloadPdf: "داگرتنی PDF",
       downloadSarif: "داگرتنی SARIF",
       viewDiff: "بینینی گۆڕانکاری",
+      shareLink: "لینکی هاوبەشکردن",
+      sharingLink: "دروست دەکرێت...",
+      shareLinkCopied: "کۆپیکرا (١٥ خولەک)",
       downloading: "دادەگیرێت...",
       cancel: "هەڵوەشاندنەوە",
       emptyTitle: "هێشتا هیچ پشکنینێک تۆمار نەکراوە.",

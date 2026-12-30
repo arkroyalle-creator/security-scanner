@@ -5,7 +5,7 @@ from decimal import Decimal
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 TriggerType = Literal["manual", "scheduled", "ci_webhook", "api", "github_action"]
 FindingSeverity = Literal["critical", "high", "medium", "low", "info"]
@@ -132,3 +132,21 @@ class ScanDiffResponse(BaseModel):
     reopened_findings: list[ScanDiffFindingItem]
     resolved_findings: list[ScanDiffFindingItem]
     persistent_findings: list[ScanDiffFindingItem]
+
+
+class SignedReportLinkRequest(BaseModel):
+    """Optional request body for POST /api/v1/orgs/{org_id}/scans/{scan_id}/report-link."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    ttl_seconds: int = Field(default=900, ge=60, le=3600)
+
+
+class SignedReportLinkResponse(BaseModel):
+    """Stateless HMAC-SHA256 time-bounded executive PDF share link (§9)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    download_url: str
+    expires_at: datetime
+    ttl_seconds: int

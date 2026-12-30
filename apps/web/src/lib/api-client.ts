@@ -36,6 +36,7 @@ import type {
   ScanJobRecord,
   ScanListResponse,
   ScanReportMeta,
+  SignedReportLinkResponse,
   TriageableFindingStatus,
   VerificationMethod,
   WebhookDeliveryListResponse,
@@ -333,6 +334,24 @@ export async function getScanReportMeta(
   return requestJson<ScanReportMeta>(
     `/api/v1/orgs/${orgId}/scans/${encodeURIComponent(scanId)}/report`,
     { creds },
+  );
+}
+
+export async function createSignedReportLink(
+  orgId: string,
+  scanId: string,
+  creds: WorkspaceCredentials,
+  ttlSeconds = 900,
+): Promise<SignedReportLinkResponse> {
+  const safeOrgId = encodeURIComponent(orgId.trim());
+  const safeScanId = encodeURIComponent(scanId.trim());
+  return requestJson<SignedReportLinkResponse>(
+    `/api/v1/orgs/${safeOrgId}/scans/${safeScanId}/report-link`,
+    {
+      method: "POST",
+      creds,
+      body: { ttl_seconds: ttlSeconds },
+    },
   );
 }
 

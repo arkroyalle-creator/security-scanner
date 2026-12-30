@@ -175,6 +175,12 @@ export interface ScanDiffResponse {
   persistent_findings: ScanDiffFindingItem[];
 }
 
+export interface SignedReportLinkResponse {
+  download_url: string;
+  expires_at: string;
+  ttl_seconds: number;
+}
+
 export type FindingSeverity = "critical" | "high" | "medium" | "low" | "info";
 export type FindingStatus =
   | "open"

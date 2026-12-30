@@ -1,6 +1,7 @@
 """ARQ scanner worker entrypoint enforcing INV-01, SSRF, plugin isolation, and AI triage."""
 
 import asyncio
+import hashlib
 import time
 import uuid
 from collections import Counter
@@ -76,8 +77,13 @@ from scanner_worker.reporting import (
     NotificationDispatcher,
     RenderContainmentViolationError,
     ReportFindingEntry,
+    ReportStorageBackend,
     ReportStorageProtocol,
+    S3CompatibleReportStorage,
     build_executive_pdf,
+    build_worker_report_storage,
+    compile_html_to_pdf,
+    render_report_html,
 )
 from scanner_worker.scheduler import dispatch_due_scheduled_scans
 from scanner_worker.scorer import compute_score_and_summary
@@ -503,6 +509,7 @@ async def _build_and_persist_pdf_report(
     *,
     session_factory: async_sessionmaker[AsyncSession],
     report_storage: ReportStorageProtocol,
+    storage_backend: ReportStorageBackend | None = None,
     organization_id: UUID,
     domain_id: UUID,
     scan_job_id: UUID,
@@ -657,7 +664,23 @@ async def _build_and_persist_pdf_report(
         brand_logo_data_uri=brand_logo_data_uri,
     )
 
-    built = await asyncio.to_thread(build_executive_pdf, report_data, storage=report_storage)
+    if isinstance(storage_backend, S3CompatibleReportStorage):
+        html_doc = render_report_html(report_data)
+        pdf_bytes, used_fetcher = await asyncio.to_thread(compile_html_to_pdf, html_doc)
+        storage_key = await storage_backend.save_report(
+            organization_id,
+            scan_job_id,
+            pdf_bytes,
+        )
+        built = BuiltReportResult(
+            storage_key=storage_key,
+            sha256_hash=hashlib.sha256(pdf_bytes).hexdigest(),
+            file_size_bytes=len(pdf_bytes),
+            pdf_bytes=pdf_bytes,
+            blocked_fetch_attempts=used_fetcher.fetch_attempt_count,
+        )
+    else:
+        built = await asyncio.to_thread(build_executive_pdf, report_data, storage=report_storage)
 
     async with session_factory() as session:
         upsert_stmt = (
@@ -1108,9 +1131,11 @@ async def run_scan_job(
         if final_status in {"completed", "partial"}:
             pdf_started = time.perf_counter()
             try:
+                storage_backend: ReportStorageBackend | None = ctx.get("report_storage_backend")
                 built_report = await _build_and_persist_pdf_report(
                     session_factory=session_factory,
                     report_storage=report_storage,
+                    storage_backend=storage_backend,
                     organization_id=org_uuid,
                     domain_id=domain_uuid,
                     scan_job_id=job_uuid,
@@ -1269,6 +1294,7 @@ async def startup(ctx: dict[str, Any]) -> None:
         metrics=metrics,
     )
     ctx["report_storage"] = LocalFileReportStorage(Path(settings.reports_dir))
+    ctx["report_storage_backend"] = build_worker_report_storage(settings)
     ctx["notifier"] = NotificationDispatcher(
         channel_encryption_key=settings.channel_encryption_key,
         env=settings.env,

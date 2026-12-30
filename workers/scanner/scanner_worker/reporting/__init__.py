@@ -46,6 +46,13 @@ from scanner_worker.reporting.sanitize import (
     validate_brand_hex_color,
     validate_inline_image_data_uri,
 )
+from scanner_worker.reporting.storage import (
+    LocalReportStorage,
+    ReportStorageBackend,
+    S3CompatibleReportStorage,
+    build_worker_report_storage,
+    validate_report_storage_key,
+)
 
 __all__ = [
     "AlertEvent",
@@ -57,14 +64,18 @@ __all__ = [
     "EnvelopeCryptoError",
     "ExecutiveReportData",
     "LocalFileReportStorage",
+    "LocalReportStorage",
     "NotificationDispatcher",
     "RenderContainmentViolationError",
     "RenderedEmailDigest",
     "ReportFindingEntry",
+    "ReportStorageBackend",
     "ReportStorageProtocol",
+    "S3CompatibleReportStorage",
     "ScanEmailDigestInput",
     "bidi_isolate",
     "build_executive_pdf",
+    "build_worker_report_storage",
     "canonicalize_inline_image_data_uri",
     "compile_html_to_pdf",
     "compute_hmac_signature",
@@ -81,5 +92,6 @@ __all__ = [
     "strip_dangerous_text",
     "validate_brand_hex_color",
     "validate_inline_image_data_uri",
+    "validate_report_storage_key",
     "validate_webhook_destination_url",
 ]

@@ -26,6 +26,7 @@ from app.core.metrics import PrometheusMetricsRegistry
 from app.core.queue import ArqScanQueue
 from app.core.rate_limit import RateLimitExceededError, ServiceUnavailableError
 from app.core.redis import create_redis_client
+from app.core.signed_urls import InvalidSignedTokenError
 from app.db.session import DatabaseSessionProvider, SqlAlchemyDbPinger, create_db_engine
 from app.schemas.health import ProblemDetail
 from app.services.exceptions import (
@@ -507,6 +508,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             detail=str(exc),
         )
 
+    async def invalid_signed_token_handler(request: Request, exc: Exception) -> JSONResponse:
+        return _problem_response(
+            request,
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            problem_type="urn:secscan:error:invalid-signed-token",
+            title="Invalid or Expired Share Link",
+            detail=str(exc),
+        )
+
     async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
         logger.exception("unhandled_exception", error_type=type(exc).__name__)
         return _problem_response(
@@ -549,6 +559,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_exception_handler(ConflictError, conflict_error_handler)
     app.add_exception_handler(DomainVerificationFailedError, verification_failed_handler)
     app.add_exception_handler(ValidationRuleError, validation_rule_handler)
+    app.add_exception_handler(InvalidSignedTokenError, invalid_signed_token_handler)
     app.add_exception_handler(Exception, unhandled_exception_handler)
 
     app.include_router(health_router)
