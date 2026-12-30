@@ -2,7 +2,9 @@
 
 import { useState, type FormEvent } from "react";
 import {
+  Check,
   KeyRound,
+  Languages,
   LogOut,
   Plug,
   Settings2,
@@ -11,11 +13,15 @@ import {
 } from "lucide-react";
 
 import { useLanguage } from "@/components/LanguageProvider";
-import type { WorkspaceCredentials } from "@/lib/types";
+import type { ReportLanguage, WorkspaceCredentials } from "@/lib/types";
 
 interface WorkspaceBarProps {
   credentials: WorkspaceCredentials;
   connected: boolean;
+  reportLanguage: ReportLanguage | null;
+  reportLanguageSaving: boolean;
+  reportLanguageSaved: boolean;
+  onChangeReportLanguage: (lang: ReportLanguage) => void;
   onConnect: (next: WorkspaceCredentials) => void;
   onDisconnect: () => void;
 }
@@ -23,6 +29,10 @@ interface WorkspaceBarProps {
 export function WorkspaceBar({
   credentials,
   connected,
+  reportLanguage,
+  reportLanguageSaving,
+  reportLanguageSaved,
+  onChangeReportLanguage,
   onConnect,
   onDisconnect,
 }: WorkspaceBarProps) {
@@ -89,7 +99,42 @@ export function WorkspaceBar({
           )}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {connected && (
+            <div className="inline-flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-900/90 px-2.5 py-1">
+              <Languages className="h-3.5 w-3.5 text-cyan-400" />
+              <label
+                htmlFor="ws-report-lang"
+                className="text-[11px] font-medium text-slate-300"
+              >
+                {dict.dashboard.reportLanguageLabel}
+              </label>
+              <select
+                id="ws-report-lang"
+                value={reportLanguage ?? "en"}
+                disabled={reportLanguageSaving || reportLanguage === null}
+                onChange={(e) =>
+                  onChangeReportLanguage(e.target.value as ReportLanguage)
+                }
+                className="rounded-md border border-slate-700 bg-slate-950 px-2 py-0.5 text-xs font-medium text-slate-100 focus:border-cyan-500/70 focus:outline-none disabled:opacity-50"
+              >
+                <option value="en">English (EN)</option>
+                <option value="ckb">کوردی (CKB)</option>
+                <option value="ar">العربية (AR)</option>
+              </select>
+              {reportLanguageSaving && (
+                <span className="text-[11px] text-cyan-300">
+                  {dict.dashboard.reportLanguageSaving}
+                </span>
+              )}
+              {!reportLanguageSaving && reportLanguageSaved && (
+                <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-emerald-400">
+                  <Check className="h-3 w-3" />
+                  {dict.dashboard.reportLanguageSaved}
+                </span>
+              )}
+            </div>
+          )}
           <button
             type="button"
             onClick={() => setExpanded((prev) => !prev)}

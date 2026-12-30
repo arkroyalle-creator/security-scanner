@@ -23,6 +23,75 @@ from scanner_worker.reporting.sanitize import (
 
 _TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
 
+_REPORT_LABELS: dict[Literal["en", "ar", "ckb"], dict[str, str]] = {
+    "en": {
+        "brand": "SecScan Continuous Security Report",
+        "grade": "Grade",
+        "critical": "Critical",
+        "high": "High",
+        "medium": "Medium",
+        "low": "Low",
+        "info": "Info",
+        "total_open": "Total Open",
+        "executive_overview": "Executive Overview",
+        "prioritized_findings": "Prioritized Security Findings",
+        "no_findings": "No open vulnerabilities were detected during this scan.",
+        "executive_summary": "Executive Summary",
+        "business_risk": "Business Risk",
+        "remediation_steps": "Remediation Steps",
+        "code_fix": "Code / Configuration Fix",
+        "redacted_evidence": "Redacted Evidence",
+        "footer": (
+            "Generated deterministically by SecScan PDF Engine "
+            "(zero external network fetches permitted during rendering)."
+        ),
+    },
+    "ckb": {
+        "brand": "ڕاپۆرتی بەردەوامی ئاسایشی SecScan",
+        "grade": "پلە",
+        "critical": "زۆر بەرز",
+        "high": "بەرز",
+        "medium": "مامناوەند",
+        "low": "نزم",
+        "info": "زانیاری",
+        "total_open": "کۆی کراوەکان",
+        "executive_overview": "کورتەی بەڕێوەبەرایەتی",
+        "prioritized_findings": "دۆزراوە ئاسایشییە لەپێشینەکان",
+        "no_findings": "هیچ لاوازییەکی کراوە لەم پشکنینەدا نەدۆزرایەوە.",
+        "executive_summary": "پوختەی جێبەجێکار",
+        "business_risk": "مەترسی لەسەر کار",
+        "remediation_steps": "هەنگاوەکانی چارەسەر",
+        "code_fix": "کۆد و ڕێکخستنی چارەسەر",
+        "redacted_evidence": "بەڵگەی پاککراوە",
+        "footer": (
+            "دروستکراوە بە شێوەی خۆکار لەلایەن SecScan PDF Engine "
+            "(هیچ داواکارییەکی تۆڕی دەرەکی ڕێگەپێدراو نییە)."
+        ),
+    },
+    "ar": {
+        "brand": "تقرير الأمان المستمر من SecScan",
+        "grade": "التقييم",
+        "critical": "حرج",
+        "high": "مرتفع",
+        "medium": "متوسط",
+        "low": "منخفض",
+        "info": "معلوماتي",
+        "total_open": "إجمالي المفتوحة",
+        "executive_overview": "نظرة تنفيذية عامة",
+        "prioritized_findings": "النتائج الأمنية حسب الأولوية",
+        "no_findings": "لم يتم اكتشاف أي ثغرات مفتوحة خلال هذا الفحص.",
+        "executive_summary": "الملخص التنفيذي",
+        "business_risk": "مخاطر الأعمال",
+        "remediation_steps": "خطوات المعالجة",
+        "code_fix": "إصلاح الكود / الإعدادات",
+        "redacted_evidence": "الأدلة المنقّحة",
+        "footer": (
+            "تم إنشاء هذا التقرير تلقائياً بواسطة محرك SecScan PDF "
+            "(يُمنع تماماً أي اتصال شبكي خارجي أثناء التوليد)."
+        ),
+    },
+}
+
 
 class ReportFindingEntry(BaseModel):
     """Sanitized finding entry passed to the autoescaped Jinja2 PDF template."""
@@ -198,12 +267,15 @@ def render_report_html(data: ExecutiveReportData) -> str:
         "total": int(data.severity_counts.get("total", len(data.findings))),
     }
 
+    labels = _REPORT_LABELS.get(data.report_language, _REPORT_LABELS["en"])
+
     return template.render(
         organization_name=strip_dangerous_text(data.organization_name, max_len=150),
         domain_hostname=strip_dangerous_text(data.domain_hostname, max_len=253),
         scan_job_id=str(data.scan_job_id),
         generated_at=data.generated_at.strftime("%Y-%m-%d %H:%M:%S UTC"),
         report_language=data.report_language,
+        labels=labels,
         security_score=data.security_score,
         security_grade=_score_to_grade(data.security_score),
         severity_counts=counts,
@@ -219,12 +291,13 @@ def compile_html_to_pdf(
 ) -> tuple[bytes, DenyAllURLFetcher]:
     """Compile HTML to PDF with strict DenyAllURLFetcher enforcement (INV-09)."""
     fetcher = url_fetcher if url_fetcher is not None else DenyAllURLFetcher()
+    fetcher.reset()
     pdf_bytes: bytes = weasyprint.HTML(string=html, url_fetcher=fetcher).write_pdf()
 
     # Defense-in-depth: fail closed even if WeasyPrint catches a resource fetcher exception.
-    if fetcher.blocked_attempts > 0:
+    if fetcher.fetch_attempt_count > 0:
         raise RenderContainmentViolationError(
-            f"PDF renderer attempted {fetcher.blocked_attempts} forbidden external fetch(es): "
+            f"PDF renderer attempted {fetcher.fetch_attempt_count} forbidden external fetch(es): "
             f"{', '.join(fetcher.blocked_urls)}",
         )
     if not pdf_bytes.startswith(b"%PDF-"):
@@ -251,5 +324,5 @@ def build_executive_pdf(
         sha256_hash=sha256_hash,
         file_size_bytes=file_size_bytes,
         pdf_bytes=pdf_bytes,
-        blocked_fetch_attempts=fetcher.blocked_attempts,
+        blocked_fetch_attempts=fetcher.fetch_attempt_count,
     )

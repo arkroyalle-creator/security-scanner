@@ -34,6 +34,7 @@ class WorkerSettingsConfig(BaseSettings):
     ai_provider: Literal["ollama", "gemini", "fallback"] = "fallback"
     ollama_base_url: str = "http://host.docker.internal:11434"
     ollama_model: str = "qwen2.5:7b-instruct"
+    ollama_timeout_seconds: float = Field(default=45.0, gt=0.0, le=300.0)
     gemini_api_key: str | None = None
     gemini_model: str = "gemini-2.5-flash"
     ai_timeout_seconds: float = Field(default=25.0, gt=0.0, le=120.0)

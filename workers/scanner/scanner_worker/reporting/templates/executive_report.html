@@ -9,12 +9,21 @@
       margin: 18mm 16mm 18mm 16mm;
     }
     body {
-      font-family: "DejaVu Sans", "Noto Sans", "Noto Sans Arabic", sans-serif;
+      font-family: "Noto Sans", "DejaVu Sans", sans-serif;
       font-size: 10pt;
-      line-height: 1.45;
+      line-height: 1.5;
       color: #1f2937;
       margin: 0;
       padding: 0;
+    }
+    html[dir="ltr"] body {
+      font-family: "Noto Sans", "DejaVu Sans", sans-serif;
+      text-align: left;
+    }
+    html[dir="rtl"] body {
+      font-family: "Noto Naskh Arabic", "Noto Sans Arabic", "DejaVu Sans", sans-serif;
+      text-align: right;
+      line-height: 1.65;
     }
     .header {
       border-bottom: 2px solid #0f172a;
@@ -25,8 +34,7 @@
       font-size: 11pt;
       font-weight: 700;
       color: #1d4ed8;
-      letter-spacing: 0.04em;
-      text-transform: uppercase;
+      letter-spacing: 0.03em;
     }
     h1 {
       font-size: 18pt;
@@ -48,6 +56,7 @@
       font-size: 22pt;
       font-weight: 700;
       color: #0f172a;
+      unicode-bidi: isolate;
     }
     .grade-badge {
       display: inline-block;
@@ -58,6 +67,10 @@
       font-weight: 700;
       font-size: 12pt;
       margin-left: 8px;
+    }
+    html[dir="rtl"] .grade-badge {
+      margin-left: 0;
+      margin-right: 8px;
     }
     .summary-table {
       width: 100%;
@@ -93,6 +106,10 @@
       padding: 10px 12px;
       margin-bottom: 16px;
     }
+    html[dir="rtl"] .overview-box {
+      border-left: none;
+      border-right: 3px solid #1d4ed8;
+    }
     .finding-card {
       border: 1px solid #cbd5e1;
       border-radius: 6px;
@@ -123,11 +140,24 @@
       margin: 4px 0 6px 18px;
       padding: 0;
     }
+    html[dir="rtl"] ol.steps {
+      margin: 4px 18px 6px 0;
+    }
+    pre,
+    code {
+      direction: ltr;
+      unicode-bidi: isolate;
+      text-align: left;
+      font-family: "DejaVu Sans Mono", monospace;
+    }
     pre.code-block {
       background-color: #0f172a;
       color: #f8fafc;
       padding: 8px 10px;
       border-radius: 4px;
+      direction: ltr;
+      unicode-bidi: isolate;
+      text-align: left;
       font-family: "DejaVu Sans Mono", monospace;
       font-size: 8pt;
       white-space: pre-wrap;
@@ -139,11 +169,19 @@
       color: #1e293b;
       padding: 6px 8px;
       border-radius: 4px;
+      direction: ltr;
+      unicode-bidi: isolate;
+      text-align: left;
       font-family: "DejaVu Sans Mono", monospace;
       font-size: 8pt;
       white-space: pre-wrap;
       word-break: break-word;
       margin: 4px 0;
+    }
+    .ltr-token {
+      direction: ltr;
+      unicode-bidi: isolate;
+      display: inline-block;
     }
     .footer {
       margin-top: 20px;
@@ -156,27 +194,27 @@
 </head>
 <body>
   <div class="header">
-    <div class="brand">SecScan Continuous Security Report</div>
-    <h1>{{ organization_name }} &mdash; {{ domain_hostname }}</h1>
-    <div class="meta">
+    <div class="brand">{{ labels.brand }}</div>
+    <h1>{{ organization_name }} &mdash; <span class="ltr-token">{{ domain_hostname }}</span></h1>
+    <div class="meta" dir="ltr">
       Scan ID: {{ scan_job_id }} | Generated (UTC): {{ generated_at }} | Language: {{ report_language }}
     </div>
   </div>
 
   <div class="score-banner">
     <span class="score-value">{{ security_score }} / 100</span>
-    <span class="grade-badge">Grade {{ security_grade }}</span>
+    <span class="grade-badge">{{ labels.grade }} {{ security_grade }}</span>
   </div>
 
   <table class="summary-table">
     <thead>
       <tr>
-        <th class="sev-critical">Critical</th>
-        <th class="sev-high">High</th>
-        <th class="sev-medium">Medium</th>
-        <th class="sev-low">Low</th>
-        <th class="sev-info">Info</th>
-        <th>Total Open</th>
+        <th class="sev-critical">{{ labels.critical }}</th>
+        <th class="sev-high">{{ labels.high }}</th>
+        <th class="sev-medium">{{ labels.medium }}</th>
+        <th class="sev-low">{{ labels.low }}</th>
+        <th class="sev-info">{{ labels.info }}</th>
+        <th>{{ labels.total_open }}</th>
       </tr>
     </thead>
     <tbody>
@@ -191,14 +229,14 @@
     </tbody>
   </table>
 
-  <h2>Executive Overview</h2>
+  <h2>{{ labels.executive_overview }}</h2>
   <div class="overview-box">
     {{ executive_overview }}
   </div>
 
-  <h2>Prioritized Security Findings ({{ findings|length }})</h2>
+  <h2>{{ labels.prioritized_findings }} ({{ findings|length }})</h2>
   {% if not findings %}
-    <p>No open vulnerabilities were detected during this scan.</p>
+    <p>{{ labels.no_findings }}</p>
   {% else %}
     {% for item in findings %}
       <div class="finding-card">
@@ -206,31 +244,31 @@
           <span class="sev-{{ item.severity }}">[{{ item.severity|upper }}]</span>
           <span class="finding-title">{{ item.title }}</span>
         </div>
-        <div class="finding-meta">
+        <div class="finding-meta" dir="ltr">
           Plugin: {{ item.plugin_id }} | Target: {{ item.target }} | CWE: {{ item.cwe_id or 'N/A' }} | Status: {{ item.status }}
         </div>
-        <div class="section-label">Executive Summary</div>
+        <div class="section-label">{{ labels.executive_summary }}</div>
         <div>{{ item.executive_summary }}</div>
-        <div class="section-label">Business Risk</div>
+        <div class="section-label">{{ labels.business_risk }}</div>
         <div>{{ item.business_risk }}</div>
-        <div class="section-label">Remediation Steps</div>
+        <div class="section-label">{{ labels.remediation_steps }}</div>
         <ol class="steps">
           {% for step in item.remediation_steps %}
             <li>{{ step }}</li>
           {% endfor %}
         </ol>
         {% if item.code_fix_snippet %}
-          <div class="section-label">Code / Configuration Fix</div>
-          <pre class="code-block">{{ item.code_fix_snippet }}</pre>
+          <div class="section-label">{{ labels.code_fix }}</div>
+          <pre class="code-block" dir="ltr"><code>{{ item.code_fix_snippet }}</code></pre>
         {% endif %}
-        <div class="section-label">Redacted Evidence</div>
-        <pre class="evidence-block">{{ item.evidence_text }}</pre>
+        <div class="section-label">{{ labels.redacted_evidence }}</div>
+        <pre class="evidence-block" dir="ltr"><code>{{ item.evidence_text }}</code></pre>
       </div>
     {% endfor %}
   {% endif %}
 
   <div class="footer">
-    Generated deterministically by SecScan PDF Engine (zero external network fetches permitted during rendering).
+    {{ labels.footer }}
   </div>
 </body>
 </html>

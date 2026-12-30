@@ -26,6 +26,7 @@ RUN if [ "$INSTALL_DEV" = "true" ]; then \
 COPY pyproject.toml alembic.ini ./
 COPY alembic ./alembic
 COPY app ./app
+COPY tests ./tests
 
 RUN chown -R appuser:appuser /srv/api
 

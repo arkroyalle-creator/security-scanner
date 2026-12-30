@@ -4,7 +4,8 @@ import hashlib
 import inspect
 from collections.abc import Awaitable
 from datetime import UTC, datetime, timedelta
-from typing import Any, Protocol, runtime_checkable
+from typing import Any, Literal, Protocol, runtime_checkable
+from uuid import UUID
 
 from pydantic import ValidationError
 from redis.exceptions import RedisError
@@ -19,6 +20,7 @@ from scanner_worker.logging import get_logger
 logger = get_logger(__name__)
 
 _REDIS_PREFIX = "ai:cache:"
+CacheTier = Literal["cache_l1", "cache_l2"]
 
 
 @runtime_checkable
@@ -83,18 +85,18 @@ class TwoTierAICache:
         except (RedisError, OSError, TimeoutError) as exc:
             logger.warning("ai_cache_l1_write_failed", error_type=type(exc).__name__)
 
-    async def get(
+    async def get_with_tier(
         self,
         session: AsyncSession,
         inp: AITriageInput,
-    ) -> AITriageResult | None:
-        """Check L1 Redis first, then L2 PostgreSQL (incrementing hit_count & backfilling L1)."""
+    ) -> tuple[AITriageResult, CacheTier] | None:
+        """Check L1 Redis then L2 Postgres, returning (result, 'cache_l1'|'cache_l2') on hit."""
         cache_key = compute_semantic_cache_key(inp)
         redis_key = f"{_REDIS_PREFIX}{cache_key}"
 
         l1_hit = await self._read_l1(redis_key)
         if l1_hit is not None:
-            return l1_hit
+            return (l1_hit, "cache_l1")
 
         now = datetime.now(UTC)
         row = (
@@ -123,13 +125,24 @@ class TwoTierAICache:
         await session.flush()
 
         await self._write_l1(redis_key, l2_result)
-        return l2_result
+        return (l2_result, "cache_l2")
+
+    async def get(
+        self,
+        session: AsyncSession,
+        inp: AITriageInput,
+    ) -> AITriageResult | None:
+        """Check L1 Redis first, then L2 PostgreSQL (incrementing hit_count & backfilling L1)."""
+        hit = await self.get_with_tier(session, inp)
+        return hit[0] if hit is not None else None
 
     async def set(
         self,
         session: AsyncSession,
         inp: AITriageInput,
         result: AITriageResult,
+        *,
+        origin_org_id: UUID | None = None,
     ) -> None:
         """Persist validated LLM result to L2 PostgreSQL and L1 Redis (never caches fallbacks)."""
         if result.triage_source in {"deterministic_fallback", "cache"}:
@@ -141,6 +154,9 @@ class TwoTierAICache:
         now = datetime.now(UTC)
         expires_at = now + timedelta(seconds=self._ttl_seconds)
         payload = result.model_dump(mode="json")
+        if origin_org_id is not None:
+            # Tag L2 row for deterministic INV-11 tenant purge (run_org_purge_job).
+            payload["origin_org_id"] = str(origin_org_id)
 
         upsert_stmt = (
             pg_insert(ai_triage_cache_table)

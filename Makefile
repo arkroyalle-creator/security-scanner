@@ -1,4 +1,4 @@
-.PHONY: dev down logs seed migrate test lint typecheck redteam check
+.PHONY: dev down logs seed migrate test lint typecheck redteam verify-ollama check
 
 dev:
 	docker compose up --build -d
@@ -20,11 +20,14 @@ test:
 	docker compose exec -T worker-scanner pytest -v
 
 redteam:
-	docker compose exec -T api pytest -v app/tests/test_rls_and_reports_api.py
-	docker compose exec -T worker-scanner pytest -v tests/test_reporting_and_redteam.py
+	docker compose exec -T api pytest -v tests/redteam
+	docker compose exec -T worker-scanner pytest -v tests/redteam
+
+verify-ollama:
+	./infra/scripts/verify_ollama.sh
 
 lint:
-	docker compose exec -T api ruff check app alembic
+	docker compose exec -T api ruff check app alembic tests
 	docker compose exec -T worker-scanner ruff check scanner_worker tests
 	docker build --target builder -q -t secscan-web-builder ./apps/web && docker run --rm secscan-web-builder npm run lint
 
@@ -33,7 +36,7 @@ typecheck:
 	docker compose exec -T worker-scanner mypy --strict scanner_worker
 	docker build --target builder -q -t secscan-web-builder ./apps/web && docker run --rm secscan-web-builder npx tsc --noEmit
 
-check: migrate lint typecheck test
+check: migrate lint typecheck test redteam
 	@! grep -rn "sqlalchemy" apps/api/app/api/
 	@! grep -rnE "\|safe|<img[^>]+src=[\"']http|url\([\"']?http" workers/scanner/scanner_worker/reporting/templates/
 	@echo "All verification gates passed."

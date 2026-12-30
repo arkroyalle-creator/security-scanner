@@ -1,5 +1,7 @@
 """AI triage orchestrator: semantic cache -> LLM -> CVE/schema validator -> retry -> fallback."""
 
+from uuid import UUID
+
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from scanner_worker.ai.base import (
@@ -16,6 +18,7 @@ from scanner_worker.ai.templates import build_deterministic_fallback
 from scanner_worker.ai.validator import AIValidationError, validate_ai_triage_output
 from scanner_worker.config import WorkerSettingsConfig
 from scanner_worker.logging import get_logger
+from scanner_worker.metrics import WorkerMetricsRecorder
 
 logger = get_logger(__name__)
 
@@ -26,7 +29,7 @@ def build_ai_provider(settings: WorkerSettingsConfig) -> BaseAIProvider | None:
         return OllamaProvider(
             base_url=settings.ollama_base_url,
             model_name=settings.ollama_model,
-            timeout_seconds=settings.ai_timeout_seconds,
+            timeout_seconds=settings.ollama_timeout_seconds,
         )
     if settings.ai_provider == "gemini":
         if not settings.gemini_api_key:
@@ -47,26 +50,52 @@ class AITriagePipeline:
         *,
         cache: TwoTierAICache,
         provider: BaseAIProvider | None = None,
+        metrics: WorkerMetricsRecorder | None = None,
     ) -> None:
         self._cache = cache
         self._provider = provider
+        self._metrics = metrics
 
     async def triage_finding(
         self,
         session: AsyncSession,
         inp: AITriageInput,
+        *,
+        origin_org_id: UUID | None = None,
     ) -> AITriageResult:
         """Triage one finding, falling back deterministically on provider or validator errors."""
-        cached = await self._cache.get(session, inp)
-        if cached is not None:
-            return cached
+        cached_hit = await self._cache.get_with_tier(session, inp)
+        if cached_hit is not None:
+            cached_result, cache_tier = cached_hit
+            if self._metrics is not None:
+                await self._metrics.record_ai_triage(
+                    source=cache_tier,
+                    language=inp.report_language,
+                )
+            return cached_result
 
         if self._provider is None:
+            if self._metrics is not None:
+                await self._metrics.record_ai_triage(
+                    source="deterministic_fallback",
+                    language=inp.report_language,
+                )
             return build_deterministic_fallback(inp)
 
-        retry_feedback: str | None = None
-        for attempt in range(2):
-            system_prompt, user_prompt = build_triage_prompts(inp, retry_feedback=retry_feedback)
+        if not await self._provider.is_available():
+            if self._metrics is not None:
+                await self._metrics.record_ai_triage(
+                    source="deterministic_fallback",
+                    language=inp.report_language,
+                )
+            return build_deterministic_fallback(inp)
+
+        validation_feedback: str | None = None
+        for attempt in (1, 2):
+            system_prompt, user_prompt = build_triage_prompts(
+                inp,
+                validation_feedback=validation_feedback,
+            )
             try:
                 raw_output = await self._provider.generate_triage(system_prompt, user_prompt)
                 validated = validate_ai_triage_output(
@@ -76,15 +105,33 @@ class AITriagePipeline:
                     model_name=self._provider.model_name,
                 )
             except AIValidationError as exc:
-                retry_feedback = str(exc)
+                validation_feedback = str(exc)
+                if self._metrics is not None:
+                    await self._metrics.record_ai_hallucination_rejection(
+                        self._provider.provider_name,
+                    )
+                if attempt == 1:
+                    logger.warning(
+                        "ai_triage_validation_retry",
+                        attempt=1,
+                        plugin_id=inp.plugin_id,
+                        check_id=inp.check_id,
+                        reason=validation_feedback,
+                    )
+                    continue
                 logger.warning(
-                    "ai_triage_validation_failed",
-                    attempt=attempt + 1,
+                    "ai_triage_fallback_after_validation_failure",
+                    attempt=2,
                     plugin_id=inp.plugin_id,
                     check_id=inp.check_id,
-                    error=retry_feedback,
+                    reason=validation_feedback,
                 )
-                continue
+                if self._metrics is not None:
+                    await self._metrics.record_ai_triage(
+                        source="deterministic_fallback",
+                        language=inp.report_language,
+                    )
+                return build_deterministic_fallback(inp)
             except AIProviderError as exc:
                 logger.warning(
                     "ai_triage_fallback_triggered",
@@ -93,15 +140,24 @@ class AITriagePipeline:
                     check_id=inp.check_id,
                     error=str(exc),
                 )
+                if self._metrics is not None:
+                    await self._metrics.record_ai_triage(
+                        source="deterministic_fallback",
+                        language=inp.report_language,
+                    )
                 return build_deterministic_fallback(inp)
 
-            await self._cache.set(session, inp, validated)
+            await self._cache.set(session, inp, validated, origin_org_id=origin_org_id)
+            if self._metrics is not None:
+                await self._metrics.record_ai_triage(
+                    source=self._provider.provider_name,
+                    language=inp.report_language,
+                )
             return validated
 
-        logger.warning(
-            "ai_triage_fallback_triggered",
-            reason="validation_exhausted",
-            plugin_id=inp.plugin_id,
-            check_id=inp.check_id,
-        )
+        if self._metrics is not None:
+            await self._metrics.record_ai_triage(
+                source="deterministic_fallback",
+                language=inp.report_language,
+            )
         return build_deterministic_fallback(inp)

@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from scanner_worker.ai.base import AITriageInput, AITriageResult
+from scanner_worker.ai.base import AITriageInput, AITriageResult, ReportLanguage
 
 _FALLBACK_MODEL_NAME = "deterministic-template-v1"
 
@@ -15,6 +15,14 @@ class _FallbackTemplate:
     false_positive_reason: str
     remediation_steps: tuple[str, ...]
     code_fix_snippet: str | None
+
+
+@dataclass(frozen=True)
+class _LocalizedCopy:
+    executive_summary: str
+    business_risk: str
+    false_positive_reason: str
+    remediation_steps: tuple[str, ...]
 
 
 _TEMPLATES: dict[tuple[str, str], _FallbackTemplate] = {
@@ -38,7 +46,7 @@ _TEMPLATES: dict[tuple[str, str], _FallbackTemplate] = {
         ),
         code_fix_snippet=(
             "# Nginx / Caddy\n"
-            "add_header Strict-Transport-Security \"max-age=31536000; includeSubDomains\" always;"
+            'add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;'
         ),
     ),
     ("passive_http_hygiene", "missing_csp"): _FallbackTemplate(
@@ -78,7 +86,7 @@ _TEMPLATES: dict[tuple[str, str], _FallbackTemplate] = {
             "Configure your web server or reverse proxy to emit X-Content-Type-Options: nosniff.",
             "Ensure all static and API endpoints return explicit, accurate Content-Type headers.",
         ),
-        code_fix_snippet="add_header X-Content-Type-Options \"nosniff\" always;",
+        code_fix_snippet='add_header X-Content-Type-Options "nosniff" always;',
     ),
     ("passive_http_hygiene", "missing_clickjacking_protection"): _FallbackTemplate(
         executive_summary=(
@@ -96,7 +104,7 @@ _TEMPLATES: dict[tuple[str, str], _FallbackTemplate] = {
             "Add X-Frame-Options: DENY (or SAMEORIGIN) for legacy browser coverage.",
         ),
         code_fix_snippet=(
-            "add_header X-Frame-Options \"DENY\" always;\n"
+            'add_header X-Frame-Options "DENY" always;\n'
             "add_header Content-Security-Policy \"frame-ancestors 'none'\" always;"
         ),
     ),
@@ -119,7 +127,7 @@ _TEMPLATES: dict[tuple[str, str], _FallbackTemplate] = {
         code_fix_snippet=(
             "app.add_middleware(\n"
             "    CORSMiddleware,\n"
-            "    allow_origins=[\"https://app.yourdomain.com\"],\n"
+            '    allow_origins=["https://app.yourdomain.com"],\n'
             "    allow_credentials=True,\n"
             ")"
         ),
@@ -161,7 +169,7 @@ _TEMPLATES: dict[tuple[str, str], _FallbackTemplate] = {
         ),
         code_fix_snippet=(
             "response.set_cookie(\n"
-            "    key=\"session_id\", value=token, httponly=True, secure=True, samesite=\"lax\"\n"
+            '    key="session_id", value=token, httponly=True, secure=True, samesite="lax"\n'
             ")"
         ),
     ),
@@ -388,18 +396,207 @@ _TEMPLATES: dict[tuple[str, str], _FallbackTemplate] = {
             "Return Vary: Origin on all endpoints emitting dynamic Access-Control-Allow-Origin.",
         ),
         code_fix_snippet=(
-            "ALLOWED_ORIGINS = {\"https://app.yourdomain.com\"}\n"
+            'ALLOWED_ORIGINS = {"https://app.yourdomain.com"}\n'
             "if origin in ALLOWED_ORIGINS:\n"
-            "    headers[\"Access-Control-Allow-Origin\"] = origin\n"
-            "    headers[\"Vary\"] = \"Origin\""
+            '    headers["Access-Control-Allow-Origin"] = origin\n'
+            '    headers["Vary"] = "Origin"'
         ),
     ),
 }
+
+_LOCALIZED_SEVERITY: dict[ReportLanguage, dict[str, str]] = {
+    "en": {
+        "critical": "critical",
+        "high": "high",
+        "medium": "medium",
+        "low": "low",
+        "info": "informational",
+    },
+    "ckb": {
+        "critical": "مەترسی زۆر بەرز (Critical)",
+        "high": "مەترسی بەرز (High)",
+        "medium": "مەترسی مامناوەند (Medium)",
+        "low": "مەترسی نزم (Low)",
+        "info": "زانیاری (Info)",
+    },
+    "ar": {
+        "critical": "حرج (Critical)",
+        "high": "مرتفع (High)",
+        "medium": "متوسط (Medium)",
+        "low": "منخفض (Low)",
+        "info": "معلوماتي (Info)",
+    },
+}
+
+_LOCALIZED_CHECK_TITLES: dict[tuple[str, str], dict[str, str]] = {
+    ("passive_http_hygiene", "missing_hsts"): {
+        "ckb": "نەبوونی هێدەری Strict-Transport-Security (HSTS)",
+        "ar": "غياب ترويسة Strict-Transport-Security (HSTS)",
+    },
+    ("passive_http_hygiene", "missing_csp"): {
+        "ckb": "نەبوونی هێدەری Content-Security-Policy (CSP)",
+        "ar": "غياب ترويسة Content-Security-Policy (CSP)",
+    },
+    ("passive_http_hygiene", "missing_x_content_type_options"): {
+        "ckb": "نەبوونی هێدەری X-Content-Type-Options: nosniff",
+        "ar": "غياب ترويسة X-Content-Type-Options: nosniff",
+    },
+    ("passive_http_hygiene", "missing_clickjacking_protection"): {
+        "ckb": "نەبوونی پارێزگاری دژی Clickjacking (X-Frame-Options / frame-ancestors)",
+        "ar": "غياب الحماية ضد Clickjacking (X-Frame-Options / frame-ancestors)",
+    },
+    ("passive_http_hygiene", "permissive_cors_credentials"): {
+        "ckb": "ڕێکخستنی مەترسیداری CORS لەگەڵ Access-Control-Allow-Credentials",
+        "ar": "إعداد CORS متساهل مع Access-Control-Allow-Credentials",
+    },
+    ("passive_http_hygiene", "wildcard_cors_root"): {
+        "ckb": "کردنەوەی گشتی Access-Control-Allow-Origin: *",
+        "ar": "تفعيل الترويسة المفتوحة Access-Control-Allow-Origin: *",
+    },
+    ("passive_http_hygiene", "insecure_cookie_flags"): {
+        "ckb": "نەبوونی نیشانەکانی Secure و HttpOnly لە Set-Cookie",
+        "ar": "غياب سمات Secure و HttpOnly في Set-Cookie",
+    },
+    ("passive_http_hygiene", "server_version_disclosure"): {
+        "ckb": "ئاشکراکردنی وەشانی سێرڤەر لە هێدەری Server یان X-Powered-By",
+        "ar": "كشف إصدار الخادم في ترويسات Server أو X-Powered-By",
+    },
+    ("passive_http_hygiene", "missing_security_txt"): {
+        "ckb": "نەبوونی پەڕگەی /.well-known/security.txt",
+        "ar": "غياب ملف /.well-known/security.txt",
+    },
+    ("dns_hygiene", "missing_spf"): {
+        "ckb": "نەبوونی تۆماری SPF لە DNS بۆ پاراستنی ئیمەیڵ",
+        "ar": "غياب سجل SPF في DNS لحماية البريد الإلكتروني",
+    },
+    ("dns_hygiene", "permissive_spf_all"): {
+        "ckb": "بەکارهێنانی '+all' لە تۆماری SPF",
+        "ar": "استخدام السياسة المتساهلة '+all' في سجل SPF",
+    },
+    ("dns_hygiene", "missing_dmarc"): {
+        "ckb": "نەبوونی سیاسەتی DMARC لە تۆماری _dmarc",
+        "ar": "غياب سياسة DMARC في سجل _dmarc",
+    },
+    ("dns_hygiene", "weak_dmarc_policy"): {
+        "ckb": "لاوازی سیاسەتی DMARC (p=none)",
+        "ar": "ضعف سياسة تطبيق DMARC (p=none)",
+    },
+    ("dns_hygiene", "missing_caa"): {
+        "ckb": "نەبوونی تۆماری DNS CAA بۆ سنووردارکردنی بڕوانامەی TLS",
+        "ar": "غياب سجل DNS CAA لتقييد جهات إصدار شهادات TLS",
+    },
+    ("api_security", "exposed_openapi_spec"): {
+        "ckb": "بەردەستبوونی گشتی پەڕگەی OpenAPI / Swagger",
+        "ar": "انكشاف مواصفة OpenAPI / Swagger للعامة دون مصادقة",
+    },
+    ("api_security", "exposed_git_head"): {
+        "ckb": "ئاشکرابوونی پەڕگەی /.git/HEAD بە شێوەی گشتی",
+        "ar": "انكشاف بيانات مستودع Git عبر /.git/HEAD للعامة",
+    },
+    ("api_security", "exposed_env_file"): {
+        "ckb": "ئاشکرابوونی پەڕگەی ڕێکخستنی /.env بە شێوەی گشتی",
+        "ar": "انكشاف ملف البيئة الحساس /.env للعامة عبر HTTP",
+    },
+    ("api_security", "cors_reflected_origin_credentials"): {
+        "ckb": "دووبارەکردنەوەی Originـی متمانەپێنەکراو لە CORS لەگەڵ Credentials",
+        "ar": "عكس ترويسة Origin غير موثوقة في CORS مع تفعيل Credentials",
+    },
+}
+
+
+def _build_localized_copy(
+    inp: AITriageInput,
+    template: _FallbackTemplate | None,
+) -> _LocalizedCopy:
+    lang = inp.report_language
+    sev_label = _LOCALIZED_SEVERITY[lang].get(inp.severity, inp.severity)
+    localized_title = _LOCALIZED_CHECK_TITLES.get((inp.plugin_id, inp.check_id), {}).get(
+        lang,
+        inp.title,
+    )
+    cwe_suffix = f" ({inp.cwe_id})" if inp.cwe_id else ""
+
+    if lang == "ckb":
+        summary = (
+            f"پشکنەری ئاسایشی {inp.plugin_id} ئەم کێشەیەی دۆزییەوە: {localized_title}{cwe_suffix} "
+            f"لە ناونیشانی {inp.location} بە پلەی {sev_label}."
+        )[:600]
+        risk = (
+            f"چارەسەرنەکردنی ئەم کێشەیە لەسەر {inp.asset_value} ڕووبەری هێرش فراوانتر دەکات "
+            "و دەکرێت ببێتە هۆی دزەپێکردنی زانیاری یان دەستگەیشتنی بێ مۆڵەت بۆ خزمەتگوزارییەکان."
+        )[:500]
+        fp_reason = (
+            "دەرئەنجامەکە بە شێوەی ڕاستەوخۆ لە وەڵامی سێرڤەر یان تۆمارەکانی DNS پشتڕاست کراوەتەوە."
+        )
+        if template is not None:
+            steps = (
+                f"ڕێکخستنی پەیوەندیدار بۆ {localized_title} لەسەر سێرڤەر یان CDN نوێ بکەرەوە.",
+                f"نموونەی کۆدی چارەسەر (Code Fix) لەسەر {inp.asset_value} جێبەجێ بکە "
+                "و دڵنیا ببەوە لە تێکنەچوونی خزمەتگوزارییەکان.",
+                "دوای جێبەجێکردن، پشکنینی دووبارە لە SecScan ئەنجام بدە بۆ دڵنیابوون لە چاکبوون.",
+            )
+        else:
+            steps = (
+                f"بەڵگە تۆمارکراوەکانی ناونیشانی {inp.location} بپشکنە و کێشەکە پشتڕاست بکەرەوە.",
+                f"ڕێنمایی توندوتۆڵکردنی ئاسایش بۆ {localized_title}{cwe_suffix} جێبەجێ بکە.",
+                "پشکنینێکی نوێ لە SecScan کارپێبکە بۆ دڵنیابوون لە نەمانی کێشەکە.",
+            )
+        return _LocalizedCopy(
+            executive_summary=summary,
+            business_risk=risk,
+            false_positive_reason=fp_reason,
+            remediation_steps=steps,
+        )
+
+    # Arabic (ar)
+    summary = (
+        f"رصد فاحص الأمان {inp.plugin_id} المشكلة التالية: {localized_title}{cwe_suffix} "
+        f"على المسار {inp.location} بمستوى خطورة {sev_label}."
+    )[:600]
+    risk = (
+        f"يؤدي عدم معالجة هذه الثغرة على الأصل {inp.asset_value} إلى توسيع سطح الهجوم "
+        "وزيادة احتمالية تسريب البيانات أو الوصول غير المصرح به إلى الأنظمة."
+    )[:500]
+    fp_reason = (
+        "تم التحقق من الملاحظة مباشرة عبر استجابة الخادم أو سجلات DNS المسجلة أثناء الفحص."
+    )
+    if template is not None:
+        steps = (
+            f"قم بتحديث إعدادات الخادم أو الوكيل العكسي لمعالجة {localized_title}.",
+            f"طبّق مقتطف الإصلاح التقني على {inp.asset_value} وتحقق من توافقه مع التطبيق.",
+            "أعد تشغيل فحص SecScan للتأكد من انتقال الحالة إلى تم الإصلاح.",
+        )
+    else:
+        steps = (
+            f"راجع الأدلة المسجلة للمسار {inp.location} للتحقق من سياق الإعداد الحالي.",
+            f"طبّق إرشادات التحصين الأمني لمعالجة {localized_title}{cwe_suffix}.",
+            "أعد تشغيل فحص التحقق عبر SecScan للتأكد من زوال الثغرة.",
+        )
+    return _LocalizedCopy(
+        executive_summary=summary,
+        business_risk=risk,
+        false_positive_reason=fp_reason,
+        remediation_steps=steps,
+    )
 
 
 def build_deterministic_fallback(inp: AITriageInput) -> AITriageResult:
     """Return a deterministic, schema-valid remediation result with zero external LLM calls."""
     template = _TEMPLATES.get((inp.plugin_id, inp.check_id))
+
+    if inp.report_language in {"ckb", "ar"}:
+        localized = _build_localized_copy(inp, template)
+        return AITriageResult(
+            executive_summary=localized.executive_summary,
+            business_risk=localized.business_risk,
+            false_positive_prob=template.false_positive_prob if template is not None else 0.15,
+            false_positive_reason=localized.false_positive_reason,
+            remediation_steps=list(localized.remediation_steps),
+            code_fix_snippet=template.code_fix_snippet if template is not None else None,
+            triage_source="deterministic_fallback",
+            model_name=_FALLBACK_MODEL_NAME,
+        )
+
     if template is not None:
         return AITriageResult(
             executive_summary=template.executive_summary,

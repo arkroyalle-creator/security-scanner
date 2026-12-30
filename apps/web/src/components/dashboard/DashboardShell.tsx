@@ -10,8 +10,17 @@ import { FindingsTab } from "@/components/dashboard/FindingsTab";
 import { NotificationsTab } from "@/components/dashboard/NotificationsTab";
 import { ScansTab } from "@/components/dashboard/ScansTab";
 import { WorkspaceBar } from "@/components/dashboard/WorkspaceBar";
-import { ApiError, listDomains } from "@/lib/api-client";
-import type { DomainRecord, WorkspaceCredentials } from "@/lib/types";
+import {
+  ApiError,
+  getOrgSettings,
+  listDomains,
+  updateOrgSettings,
+} from "@/lib/api-client";
+import type {
+  DomainRecord,
+  ReportLanguage,
+  WorkspaceCredentials,
+} from "@/lib/types";
 
 type DashboardTabId = "domains" | "scans" | "findings" | "notifications";
 
@@ -43,6 +52,11 @@ export function DashboardShell() {
     null,
   );
   const [scanRefreshSignal, setScanRefreshSignal] = useState(0);
+  const [reportLanguage, setReportLanguage] = useState<ReportLanguage | null>(
+    null,
+  );
+  const [reportLanguageSaving, setReportLanguageSaving] = useState(false);
+  const [reportLanguageSaved, setReportLanguageSaved] = useState(false);
 
   useEffect(() => {
     try {
@@ -92,11 +106,45 @@ export function DashboardShell() {
     }
   }, [credentials]);
 
+  const refreshSettings = useCallback(async () => {
+    if (!isConnected(credentials)) {
+      setReportLanguage(null);
+      return;
+    }
+    try {
+      const settings = await getOrgSettings(credentials);
+      setReportLanguage(settings.report_language);
+    } catch {
+      // Domain fetch surfaces auth/connectivity errors; avoid duplicate error banners.
+    }
+  }, [credentials]);
+
   useEffect(() => {
     if (hydrated && connected) {
       void refreshDomains();
+      void refreshSettings();
     }
-  }, [hydrated, connected, refreshDomains]);
+  }, [hydrated, connected, refreshDomains, refreshSettings]);
+
+  async function handleChangeReportLanguage(nextLang: ReportLanguage) {
+    if (!isConnected(credentials)) return;
+    setReportLanguageSaving(true);
+    setReportLanguageSaved(false);
+    setDomainsError(null);
+    try {
+      const updated = await updateOrgSettings(credentials, nextLang);
+      setReportLanguage(updated.report_language);
+      setReportLanguageSaved(true);
+    } catch (err) {
+      setDomainsError(
+        err instanceof Error
+          ? err
+          : new Error("Failed to update PDF report language."),
+      );
+    } finally {
+      setReportLanguageSaving(false);
+    }
+  }
 
   function handleConnect(next: WorkspaceCredentials) {
     setCredentials(next);
@@ -111,6 +159,8 @@ export function DashboardShell() {
     setCredentials(EMPTY_CREDS);
     setDomains([]);
     setDomainsError(null);
+    setReportLanguage(null);
+    setReportLanguageSaved(false);
     try {
       window.sessionStorage.removeItem(SESSION_STORAGE_KEY);
     } catch {
@@ -142,6 +192,10 @@ export function DashboardShell() {
         <WorkspaceBar
           credentials={credentials}
           connected={connected}
+          reportLanguage={reportLanguage}
+          reportLanguageSaving={reportLanguageSaving}
+          reportLanguageSaved={reportLanguageSaved}
+          onChangeReportLanguage={handleChangeReportLanguage}
           onConnect={handleConnect}
           onDisconnect={handleDisconnect}
         />

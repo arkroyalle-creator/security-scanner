@@ -10,8 +10,10 @@ import type {
   FindingTriageResponse,
   NotificationChannelListResponse,
   NotificationChannelRecord,
+  OrgSettingsRecord,
   ProblemDetail,
   PublicInstantCheckResponse,
+  ReportLanguage,
   ScanCadence,
   ScanJobRecord,
   ScanListResponse,
@@ -428,4 +430,29 @@ export async function deleteNotificationChannel(
     `/api/v1/orgs/${orgId}/notification-channels/${encodeURIComponent(channelId)}`,
     { method: "DELETE", creds },
   );
+}
+
+// ---------------------------------------------------------------------------
+// Organization Settings (PDF Report Language)
+// ---------------------------------------------------------------------------
+
+export async function getOrgSettings(
+  creds: WorkspaceCredentials,
+): Promise<OrgSettingsRecord> {
+  const orgId = encodeURIComponent(creds.organizationId.trim());
+  return requestJson<OrgSettingsRecord>(`/api/v1/orgs/${orgId}/settings`, {
+    creds,
+  });
+}
+
+export async function updateOrgSettings(
+  creds: WorkspaceCredentials,
+  reportLanguage: ReportLanguage,
+): Promise<OrgSettingsRecord> {
+  const orgId = encodeURIComponent(creds.organizationId.trim());
+  return requestJson<OrgSettingsRecord>(`/api/v1/orgs/${orgId}/settings`, {
+    method: "PATCH",
+    creds,
+    body: { report_language: reportLanguage },
+  });
 }

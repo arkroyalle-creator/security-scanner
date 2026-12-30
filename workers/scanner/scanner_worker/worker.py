@@ -60,6 +60,7 @@ from scanner_worker.maintenance import (
     release_domain_lock,
     run_org_purge_job,
 )
+from scanner_worker.metrics import WorkerMetricsRecorder
 from scanner_worker.plugins import (
     ApiSecurityPlugin,
     DnsHygienePlugin,
@@ -114,6 +115,7 @@ async def _touch_heartbeat(
     *,
     organization_id: UUID,
     scan_job_id: UUID,
+    metrics: WorkerMetricsRecorder | None = None,
 ) -> None:
     """Refresh scan_jobs.heartbeat_at between execution phases so the reaper knows we're alive."""
     async with session_factory() as session:
@@ -127,6 +129,8 @@ async def _touch_heartbeat(
             .values(heartbeat_at=datetime.now(UTC))
         )
         await session.commit()
+    if metrics is not None:
+        await metrics.record_heartbeat(str(scan_job_id))
 
 
 async def _fail_scan_job(
@@ -156,13 +160,17 @@ async def _fail_scan_job(
 async def _execute_plugin_isolated(
     plugin: BaseScannerPlugin,
     ctx: PluginContext,
+    *,
+    metrics: WorkerMetricsRecorder | None = None,
 ) -> PluginResult:
     started = time.perf_counter()
     try:
-        return await asyncio.wait_for(plugin.run(ctx), timeout=plugin.timeout_seconds)
+        result = await asyncio.wait_for(plugin.run(ctx), timeout=plugin.timeout_seconds)
     except TimeoutError:
         duration_ms = max(0, int((time.perf_counter() - started) * 1000))
         logger.warning("plugin_timeout", plugin_id=plugin.plugin_id, duration_ms=duration_ms)
+        if metrics is not None:
+            await metrics.record_plugin_execution(plugin.plugin_id, "timeout")
         return PluginResult(
             plugin_id=plugin.plugin_id,
             assets=(),
@@ -178,6 +186,8 @@ async def _execute_plugin_isolated(
             error_type=type(exc).__name__,
             duration_ms=duration_ms,
         )
+        if metrics is not None:
+            await metrics.record_plugin_execution(plugin.plugin_id, "error")
         return PluginResult(
             plugin_id=plugin.plugin_id,
             assets=(),
@@ -185,6 +195,10 @@ async def _execute_plugin_isolated(
             duration_ms=duration_ms,
             error=redact_text(f"{type(exc).__name__}: {exc}", max_length=300),
         )
+    if metrics is not None:
+        outcome: Literal["ok", "error"] = "ok" if result.error is None else "error"
+        await metrics.record_plugin_execution(plugin.plugin_id, outcome)
+    return result
 
 
 async def _run_ai_triage_for_scan(
@@ -268,7 +282,11 @@ async def _run_ai_triage_for_scan(
         async with semaphore:
             async with session_factory() as triage_session:
                 try:
-                    triage_result = await ai_pipeline.triage_finding(triage_session, triage_input)
+                    triage_result = await ai_pipeline.triage_finding(
+                        triage_session,
+                        triage_input,
+                        origin_org_id=organization_id,
+                    )
                 except Exception as exc:
                     logger.warning(
                         "ai_triage_unexpected_error",
@@ -392,13 +410,30 @@ async def _build_and_persist_pdf_report(
         )
 
     total_open = int(summary.get("total", len(report_entries)))
-    overview = (
-        f"Automated security assessment for {hostname} completed with an overall security score "
-        f"of {score}/100 across {total_open} open finding(s) "
-        f"({summary.get('critical', 0)} critical, {summary.get('high', 0)} high, "
-        f"{summary.get('medium', 0)} medium, {summary.get('low', 0)} low, "
-        f"{summary.get('info', 0)} informational)."
-    )
+    if report_language == "ckb":
+        overview = (
+            f"پشکنینی خۆکاری ئاسایش بۆ دۆمەینی {hostname} بە نمرەی گشتی {score}/100 تەواو بوو "
+            f"لەگەڵ {total_open} دۆزراوەی کراوە "
+            f"({summary.get('critical', 0)} زۆر بەرز، {summary.get('high', 0)} بەرز، "
+            f"{summary.get('medium', 0)} مامناوەند، {summary.get('low', 0)} نزم، "
+            f"{summary.get('info', 0)} زانیاری)."
+        )
+    elif report_language == "ar":
+        overview = (
+            f"اكتمل التقييم الأمني الآلي للنطاق {hostname} بنتيجة إجمالية {score}/100 "
+            f"مع {total_open} ملاحظة مفتوحة "
+            f"({summary.get('critical', 0)} حرج، {summary.get('high', 0)} مرتفع، "
+            f"{summary.get('medium', 0)} متوسط، {summary.get('low', 0)} منخفض، "
+            f"{summary.get('info', 0)} معلوماتي)."
+        )
+    else:
+        overview = (
+            f"Automated security assessment for {hostname} completed with an overall security "
+            f"score of {score}/100 across {total_open} open finding(s) "
+            f"({summary.get('critical', 0)} critical, {summary.get('high', 0)} high, "
+            f"{summary.get('medium', 0)} medium, {summary.get('low', 0)} low, "
+            f"{summary.get('info', 0)} informational)."
+        )
 
     report_data = ExecutiveReportData(
         organization_id=organization_id,
@@ -460,12 +495,15 @@ async def run_scan_job(
     session_factory: async_sessionmaker[AsyncSession] = ctx["session_factory"]
     plugins: Sequence[BaseScannerPlugin] = ctx.get("plugins") or build_default_plugins()
     host_resolver: HostResolverProtocol | None = ctx.get("host_resolver")
+    redis_client: Redis | None = ctx.get("redis_client")
+    metrics: WorkerMetricsRecorder = ctx.get("metrics") or WorkerMetricsRecorder(redis_client)
     ai_pipeline: AITriagePipeline = ctx.get("ai_pipeline") or AITriagePipeline(
         cache=TwoTierAICache(
-            redis_client=ctx.get("redis_client"),
+            redis_client=redis_client,
             ttl_seconds=settings.ai_cache_ttl_seconds,
         ),
         provider=build_ai_provider(settings),
+        metrics=metrics,
     )
     report_storage: ReportStorageProtocol = ctx.get("report_storage") or LocalFileReportStorage(
         Path(settings.reports_dir),
@@ -485,7 +523,6 @@ async def run_scan_job(
         domain_id=domain_id,
     )
 
-    redis_client: Redis | None = ctx.get("redis_client")
     lock_acquired = await acquire_domain_lock(
         redis_client,
         domain_id=domain_uuid,
@@ -552,6 +589,7 @@ async def run_scan_job(
                 return {"status": "failed", "error_code": "DOMAIN_NOT_VERIFIED"}
 
             # 3. Validate hostname + SSRF check
+            verify_started = time.perf_counter()
             raw_hostname = str(domain_row.hostname)
             try:
                 hostname = normalize_and_validate_hostname(
@@ -566,6 +604,10 @@ async def run_scan_job(
                     env=settings.env,
                 )
             except (InvalidHostnameError, SSRFBlockedError) as exc:
+                await metrics.record_phase_duration(
+                    "verifying_dns",
+                    time.perf_counter() - verify_started,
+                )
                 await _fail_scan_job(
                     session,
                     organization_id=org_uuid,
@@ -574,6 +616,10 @@ async def run_scan_job(
                     error_message=str(exc),
                 )
                 return {"status": "failed", "error_code": "SSRF_BLOCKED"}
+            await metrics.record_phase_duration(
+                "verifying_dns",
+                time.perf_counter() - verify_started,
+            )
 
             # 4. Transition to running, increment attempt_count, and stamp initial heartbeat
             await session.execute(
@@ -590,8 +636,10 @@ async def run_scan_job(
                 )
             )
             await session.commit()
+            await metrics.record_heartbeat(scan_job_id)
 
         # 5. Execute plugins outside DB transaction with per-plugin timeout & isolation
+        scan_started = time.perf_counter()
         is_mock = is_dev_mock_host(
             hostname,
             allow_mock_hosts=settings.mock_target_hosts,
@@ -614,9 +662,13 @@ async def run_scan_job(
 
         results = list(
             await asyncio.gather(
-                *(_execute_plugin_isolated(plugin, plugin_ctx) for plugin in plugins),
+                *(
+                    _execute_plugin_isolated(plugin, plugin_ctx, metrics=metrics)
+                    for plugin in plugins
+                ),
             )
         )
+        await metrics.record_phase_duration("scan", time.perf_counter() - scan_started)
 
         succeeded_count = sum(1 for res in results if res.error is None)
         is_complete_scan = len(results) > 0 and succeeded_count == len(results)
@@ -631,7 +683,13 @@ async def run_scan_job(
                 plugin_errors.append(f"{res.plugin_id}: {res.error}")
 
         # 6. Refresh heartbeat, persist diffs, and commit discovered assets + findings
-        await _touch_heartbeat(session_factory, organization_id=org_uuid, scan_job_id=job_uuid)
+        await _touch_heartbeat(
+            session_factory,
+            organization_id=org_uuid,
+            scan_job_id=job_uuid,
+            metrics=metrics,
+        )
+        diff_started = time.perf_counter()
         async with session_factory() as session:
             diff_stats = await persist_scan_results(
                 session,
@@ -643,9 +701,16 @@ async def run_scan_job(
                 is_complete_scan=is_complete_scan,
             )
             await session.commit()
+        await metrics.record_phase_duration("diff", time.perf_counter() - diff_started)
 
         # 7. Refresh heartbeat and run bounded AI triage on open findings (never fails job)
-        await _touch_heartbeat(session_factory, organization_id=org_uuid, scan_job_id=job_uuid)
+        await _touch_heartbeat(
+            session_factory,
+            organization_id=org_uuid,
+            scan_job_id=job_uuid,
+            metrics=metrics,
+        )
+        triage_started = time.perf_counter()
         triaged_count = 0
         try:
             triaged_count = await _run_ai_triage_for_scan(
@@ -661,6 +726,7 @@ async def run_scan_job(
             )
         except Exception as exc:
             logger.warning("ai_triage_batch_error", error_type=type(exc).__name__)
+        await metrics.record_phase_duration("ai_triage", time.perf_counter() - triage_started)
 
         # 8. Compute final security score and finalize scan_job
         async with session_factory() as session:
@@ -719,10 +785,16 @@ async def run_scan_job(
             await session.commit()
 
         # 9. Refresh heartbeat, build executive PDF report (INV-09), and dispatch notifications
-        await _touch_heartbeat(session_factory, organization_id=org_uuid, scan_job_id=job_uuid)
+        await _touch_heartbeat(
+            session_factory,
+            organization_id=org_uuid,
+            scan_job_id=job_uuid,
+            metrics=metrics,
+        )
         report_storage_key: str | None = None
         notification_stats: dict[str, int] = {"delivered": 0, "failed": 0, "skipped": 0}
         if final_status in {"completed", "partial"}:
+            pdf_started = time.perf_counter()
             try:
                 built_report = await _build_and_persist_pdf_report(
                     session_factory=session_factory,
@@ -737,6 +809,7 @@ async def run_scan_job(
                 )
                 report_storage_key = built_report.storage_key
             except RenderContainmentViolationError as exc:
+                await metrics.record_pdf_fetch_attempt(1)
                 logger.critical(
                     "pdf_render_containment_violation",
                     error=str(exc),
@@ -759,6 +832,8 @@ async def run_scan_job(
                     "pdf_report_generation_failed",
                     error_type=type(exc).__name__,
                 )
+            finally:
+                await metrics.record_phase_duration("pdf_render", time.perf_counter() - pdf_started)
 
             try:
                 async with session_factory() as notify_session:
@@ -796,6 +871,7 @@ async def run_scan_job(
             "notification_stats": notification_stats,
         }
     finally:
+        await metrics.clear_heartbeat(scan_job_id)
         await release_domain_lock(
             redis_client,
             domain_id=domain_uuid,
@@ -814,6 +890,7 @@ async def startup(ctx: dict[str, Any]) -> None:
         encoding="utf-8",
         decode_responses=True,
     )
+    metrics = WorkerMetricsRecorder(redis_client)
     ai_cache = TwoTierAICache(
         redis_client=redis_client,
         ttl_seconds=settings.ai_cache_ttl_seconds,
@@ -824,7 +901,12 @@ async def startup(ctx: dict[str, Any]) -> None:
     ctx["db_engine"] = engine
     ctx["session_factory"] = create_worker_session_factory(engine)
     ctx["redis_client"] = redis_client
-    ctx["ai_pipeline"] = AITriagePipeline(cache=ai_cache, provider=ai_provider)
+    ctx["metrics"] = metrics
+    ctx["ai_pipeline"] = AITriagePipeline(
+        cache=ai_cache,
+        provider=ai_provider,
+        metrics=metrics,
+    )
     ctx["report_storage"] = LocalFileReportStorage(Path(settings.reports_dir))
     ctx["notifier"] = NotificationDispatcher(
         channel_encryption_key=settings.channel_encryption_key,

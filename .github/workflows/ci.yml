@@ -68,6 +68,7 @@ jobs:
             shared-mime-info \
             fonts-dejavu-core \
             fonts-noto-core
+          sudo fc-cache -f
           mkdir -p /tmp/secscan-ci-reports
 
       - name: Install API and Worker dependencies
@@ -98,7 +99,7 @@ jobs:
       - name: Lint and type-check apps/api
         working-directory: apps/api
         run: |
-          ruff check app alembic
+          ruff check app alembic tests
           mypy --strict app
 
       - name: Run apps/api pytest suite
@@ -114,6 +115,11 @@ jobs:
       - name: Run workers/scanner pytest suite
         working-directory: workers/scanner
         run: pytest -v
+
+      - name: Run dedicated 9-vector guardrail red-team suite
+        run: |
+          (cd apps/api && pytest -v tests/redteam)
+          (cd workers/scanner && pytest -v tests/redteam)
 
       - name: Enforce 3-layer boundary and PDF template safety gates
         run: |

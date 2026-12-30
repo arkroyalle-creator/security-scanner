@@ -3,10 +3,11 @@
 import asyncio
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, status
-from fastapi.responses import JSONResponse
+from fastapi import APIRouter, Depends, Request, status
+from fastapi.responses import JSONResponse, PlainTextResponse
 
 from app.core.config import Settings, get_app_settings
+from app.core.metrics import PROMETHEUS_CONTENT_TYPE, PrometheusMetricsRegistry
 from app.core.redis import AsyncRedisClient, get_redis, ping_redis
 from app.db.session import AsyncDbPinger, get_db_pinger
 from app.schemas.health import HealthResponse, ReadyResponse
@@ -56,3 +57,22 @@ async def readyz(
             content=payload.model_dump(),
         )
     return ReadyResponse(status="ready", redis="ok", postgres="ok")
+
+
+@router.get(
+    "/metrics",
+    status_code=status.HTTP_200_OK,
+    include_in_schema=False,
+)
+async def metrics(
+    request: Request,
+    redis_client: Annotated[AsyncRedisClient, Depends(get_redis)],
+) -> PlainTextResponse:
+    """Prometheus 0.0.4 text exposition of API and bridged worker SLO metrics (§7.4)."""
+    registry: PrometheusMetricsRegistry = request.app.state.metrics
+    body = await registry.render_prometheus_text(redis_client)
+    return PlainTextResponse(
+        content=body,
+        status_code=status.HTTP_200_OK,
+        media_type=PROMETHEUS_CONTENT_TYPE,
+    )

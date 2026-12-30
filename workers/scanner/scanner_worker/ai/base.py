@@ -1,17 +1,30 @@
 """Base contracts for evidence-anchored AI triage providers and schemas (INV-05)."""
 
+import re
 from abc import ABC, abstractmethod
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 TriageSource = Literal["ollama", "gemini", "cache", "deterministic_fallback"]
 FindingSeverity = Literal["critical", "high", "medium", "low", "info"]
 ReportLanguage = Literal["en", "ar", "ckb"]
 
+_CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]")
+_MAX_TECH_STACK_ITEMS = 10
+_MAX_TECH_ITEM_LEN = 40
+
 
 class AIProviderError(Exception):
     """Raised when an upstream LLM provider fails (HTTP 429, 5xx, timeout, or bad transport)."""
+
+
+class AIProviderUnavailableError(AIProviderError):
+    """Raised when an LLM backend is unreachable, timed out, or lacks the requested model."""
+
+
+class AIProviderParseError(AIProviderError):
+    """Raised when an LLM backend returns non-JSON or non-object payload content."""
 
 
 class AITriageInput(BaseModel):
@@ -31,6 +44,34 @@ class AITriageInput(BaseModel):
     tech_stack: tuple[str, ...] = ()
     evidence: dict[str, Any] = Field(default_factory=dict)
     report_language: ReportLanguage = "en"
+
+    @field_validator("tech_stack", mode="before")
+    @classmethod
+    def _sanitize_tech_stack(cls, value: Any) -> tuple[str, ...]:
+        """Sanitize, deduplicate, and bound tech_stack (max 10 items, max 40 chars each)."""
+        if value is None:
+            return ()
+        if isinstance(value, str):
+            raw_items = [value]
+        elif isinstance(value, (list, tuple, set)):
+            raw_items = [str(item) for item in value]
+        else:
+            return ()
+
+        cleaned: list[str] = []
+        seen: set[str] = set()
+        for item in raw_items:
+            sanitized = _CONTROL_CHARS_RE.sub("", item).strip()[:_MAX_TECH_ITEM_LEN]
+            if not sanitized:
+                continue
+            key = sanitized.lower()
+            if key in seen:
+                continue
+            seen.add(key)
+            cleaned.append(sanitized)
+            if len(cleaned) >= _MAX_TECH_STACK_ITEMS:
+                break
+        return tuple(cleaned)
 
 
 class AITriageResult(BaseModel):
@@ -53,6 +94,10 @@ class BaseAIProvider(ABC):
 
     provider_name: Literal["ollama", "gemini"]
     model_name: str
+
+    async def is_available(self) -> bool:
+        """Fast preflight availability check (overridden by local providers like Ollama)."""
+        return True
 
     @abstractmethod
     async def generate_triage(self, system_prompt: str, user_prompt: str) -> str:

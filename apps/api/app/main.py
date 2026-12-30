@@ -20,6 +20,7 @@ from app.core.config import Settings, get_settings
 from app.core.guardrails.domain_validator import InvalidHostnameError
 from app.core.guardrails.ssrf import SSRFBlockedError
 from app.core.logging import configure_logging, correlation_id_ctx, get_logger
+from app.core.metrics import PrometheusMetricsRegistry
 from app.core.queue import ArqScanQueue
 from app.core.rate_limit import RateLimitExceededError, ServiceUnavailableError
 from app.core.redis import create_redis_client
@@ -46,6 +47,7 @@ from app.services.exceptions import (
 logger = get_logger(__name__)
 
 _CORRELATION_ID_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
+_SAFE_ROUTE_PREFIX_RE = re.compile(r"^/[A-Za-z0-9/_-]{1,64}$")
 _REQUEST_ID_HEADER = "X-Request-ID"
 
 
@@ -54,6 +56,26 @@ def _resolve_correlation_id(raw_value: str | None) -> str:
     if raw_value is not None and _CORRELATION_ID_PATTERN.fullmatch(raw_value):
         return raw_value
     return str(uuid.uuid4())
+
+
+def _resolve_path_template(request: Request) -> str:
+    """Resolve full FastAPI route template (e.g. /api/v1/orgs/{org_id}/scans) for metrics."""
+    route = request.scope.get("route")
+    raw_path = getattr(route, "path", None)
+    if not isinstance(raw_path, str):
+        return "/unmatched"
+    path_params = request.scope.get("path_params")
+    if isinstance(path_params, dict):
+        try:
+            concrete = raw_path.format(**path_params)
+        except (KeyError, ValueError):
+            concrete = ""
+        req_path = request.url.path
+        if concrete and req_path.endswith(concrete):
+            prefix = req_path[: len(req_path) - len(concrete)]
+            if not prefix or _SAFE_ROUTE_PREFIX_RE.fullmatch(prefix):
+                return f"{prefix}{raw_path}"
+    return raw_path
 
 
 def _http_status_phrase(status_code: int) -> str:
@@ -122,6 +144,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         lifespan=_lifespan,
     )
     app.state.settings = resolved_settings
+    app.state.metrics = PrometheusMetricsRegistry()
     app.state.jwks_client = (
         AsyncJWKSClient(
             resolved_settings.supabase_jwks_url,
@@ -161,7 +184,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             response.headers[_REQUEST_ID_HEADER] = correlation_id
             return response
         finally:
-            duration_ms = round((time.perf_counter() - start) * 1000.0, 2)
+            elapsed_seconds = time.perf_counter() - start
+            duration_ms = round(elapsed_seconds * 1000.0, 2)
+            path_template = _resolve_path_template(request)
+            app.state.metrics.observe_http_request(
+                method=request.method,
+                path_template=path_template,
+                status_code=status_code,
+                duration_seconds=elapsed_seconds,
+            )
             logger.info(
                 "http_request_completed",
                 method=request.method,

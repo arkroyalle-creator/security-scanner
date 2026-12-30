@@ -240,3 +240,14 @@ export interface WorkspaceCredentials {
   bearerToken: string;
   devUserId: string;
 }
+
+export type ReportLanguage = "en" | "ar" | "ckb";
+
+export interface OrgSettingsRecord {
+  organization_id: string;
+  name: string;
+  plan_tier: string;
+  report_language: ReportLanguage;
+  max_domains: number;
+  max_scans_per_month: number;
+}

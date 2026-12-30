@@ -21,17 +21,27 @@ class DenyAllURLFetcher:
     """Strict deny-all WeasyPrint url_fetcher eliminating PDF renderer SSRF (INV-09)."""
 
     def __init__(self) -> None:
-        self.blocked_attempts: int = 0
+        self.fetch_attempt_count: int = 0
         self.blocked_urls: list[str] = []
+
+    @property
+    def blocked_attempts(self) -> int:
+        """Backward-compatible alias for fetch_attempt_count."""
+        return self.fetch_attempt_count
+
+    def reset(self) -> None:
+        """Reset per-render fetch counters."""
+        self.fetch_attempt_count = 0
+        self.blocked_urls.clear()
 
     def __call__(self, url: str, *args: Any, **kwargs: Any) -> dict[str, Any]:
         safe_url = redact_text(str(url), max_length=300)
-        self.blocked_attempts += 1
+        self.fetch_attempt_count += 1
         self.blocked_urls.append(safe_url)
         logger.error(
             "pdf_render_external_fetch_blocked",
             blocked_url=safe_url,
-            blocked_attempts=self.blocked_attempts,
+            fetch_attempt_count=self.fetch_attempt_count,
         )
         raise RenderContainmentViolationError(
             f"Blocked external resource fetch in PDF renderer: {safe_url}",

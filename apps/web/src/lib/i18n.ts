@@ -39,6 +39,9 @@ export interface Dictionary {
     tabNotifications: string;
     connectTitle: string;
     connectPrompt: string;
+    reportLanguageLabel: string;
+    reportLanguageSaving: string;
+    reportLanguageSaved: string;
   };
 }
 
@@ -92,6 +95,9 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
       connectTitle: "Workspace Connection",
       connectPrompt:
         "Enter your Organization UUID and either a Supabase Bearer JWT or Local Dev X-User-ID above to load tenant data.",
+      reportLanguageLabel: "PDF Report Language",
+      reportLanguageSaving: "Saving...",
+      reportLanguageSaved: "Saved",
     },
   },
   ckb: {
@@ -143,6 +149,9 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
       connectTitle: "پەیوەندی بە وۆرکسپەیس",
       connectPrompt:
         "تکایە ناسنامەی ڕێکخراو (Organization UUID) و تۆکنی JWT یان X-User-IDـی گەشەپێدان بنووسە بۆ هێنانی داتاکان.",
+      reportLanguageLabel: "زمانی ڕاپۆرتی PDF",
+      reportLanguageSaving: "پاشەکەوت دەکرێت...",
+      reportLanguageSaved: "پاشەکەوتکرا",
     },
   },
 };
