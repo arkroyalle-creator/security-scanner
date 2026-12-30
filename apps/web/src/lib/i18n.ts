@@ -45,6 +45,40 @@ export interface Dictionary {
     reportLanguageSaving: string;
     reportLanguageSaved: string;
   };
+  usage: {
+    planLabel: string;
+    domainsLabel: string;
+    monthlyScansLabel: string;
+    activeApiKeysLabel: string;
+    subdomainCapLabel: string;
+  };
+  scans: {
+    title: string;
+    allDomains: string;
+    refresh: string;
+    livePollingActive: string;
+    downloadPdf: string;
+    downloadSarif: string;
+    downloading: string;
+    cancel: string;
+    emptyTitle: string;
+    emptySubtitle: string;
+    phases: {
+      pending: string;
+      verifying_dns: string;
+      queued: string;
+      running: string;
+      recon_running: string;
+      scan_running: string;
+      diff_computing: string;
+      ai_triaging: string;
+      report_generating: string;
+      completed: string;
+      partial: string;
+      failed: string;
+      cancelled: string;
+    };
+  };
   assets: {
     title: string;
     subtitle: string;
@@ -193,6 +227,41 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
       reportLanguageLabel: "PDF Report Language",
       reportLanguageSaving: "Saving...",
       reportLanguageSaved: "Saved",
+    },
+    usage: {
+      planLabel: "Plan",
+      domainsLabel: "Domains",
+      monthlyScansLabel: "Monthly Scans",
+      activeApiKeysLabel: "Active API Keys",
+      subdomainCapLabel: "Subdomain Cap",
+    },
+    scans: {
+      title: "Scan History, Executive PDF & SARIF Reports",
+      allDomains: "All Domains",
+      refresh: "Refresh",
+      livePollingActive: "Live updates active",
+      downloadPdf: "Download PDF",
+      downloadSarif: "Download SARIF",
+      downloading: "Downloading...",
+      cancel: "Cancel",
+      emptyTitle: "No scans recorded yet.",
+      emptySubtitle:
+        "Verify a domain in the Domains tab and click Run Scan to queue a worker job.",
+      phases: {
+        pending: "Pending",
+        verifying_dns: "Verifying DNS TXT",
+        queued: "Queued for Worker",
+        running: "Scanning Target",
+        recon_running: "Running EASM Recon",
+        scan_running: "Running Security Checks",
+        diff_computing: "Computing Diff & Score",
+        ai_triaging: "AI Triage & Remediation",
+        report_generating: "Generating Executive PDF",
+        completed: "Completed",
+        partial: "Partial",
+        failed: "Failed",
+        cancelled: "Cancelled",
+      },
     },
     assets: {
       title: "Attack Surface Asset Inventory",
@@ -347,6 +416,41 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
       reportLanguageLabel: "زمانی ڕاپۆرتی PDF",
       reportLanguageSaving: "پاشەکەوت دەکرێت...",
       reportLanguageSaved: "پاشەکەوتکرا",
+    },
+    usage: {
+      planLabel: "پلان",
+      domainsLabel: "دۆمەینەکان",
+      monthlyScansLabel: "پشکنینی مانگانە",
+      activeApiKeysLabel: "کلیلە چالاکەکانی API",
+      subdomainCapLabel: "سنووری سەبدۆمەین",
+    },
+    scans: {
+      title: "مێژووی پشکنین و ڕاپۆرتەکانی PDF و SARIF",
+      allDomains: "هەموو دۆمەینەکان",
+      refresh: "نوێکردنەوە",
+      livePollingActive: "نوێبوونەوەی زیندوو چالاکە",
+      downloadPdf: "داگرتنی PDF",
+      downloadSarif: "داگرتنی SARIF",
+      downloading: "دادەگیرێت...",
+      cancel: "هەڵوەشاندنەوە",
+      emptyTitle: "هێشتا هیچ پشکنینێک تۆمار نەکراوە.",
+      emptySubtitle:
+        "لە بەشی دۆمەینەکاندا دۆمەینێک پشتڕاست بکەرەوە و کلیک لە دەستپێکردنی پشکنین بکە.",
+      phases: {
+        pending: "چاوەڕوانە",
+        verifying_dns: "پشتڕاستکردنەوەی DNS TXT",
+        queued: "لە ڕیزدایە بۆ پشکنین",
+        running: "لە پشکنیندایە",
+        recon_running: "دۆزینەوەی سەبدۆمەین و ڕووبەری هێرش",
+        scan_running: "جێبەجێکردنی پشکنینە ئاسایشییەکان",
+        diff_computing: "هەژمارکردنی گۆڕانکاری و نمرە",
+        ai_triaging: "شیکردنەوەی زیرەکی دەستکرد",
+        report_generating: "دروستکردنی ڕاپۆرتی PDF",
+        completed: "تەواوبوو",
+        partial: "بەشێکی تەواوبوو",
+        failed: "سەرکەوتوو نەبوو",
+        cancelled: "هەڵوەشێندرایەوە",
+      },
     },
     assets: {
       title: "تۆماری ئەسێتەکانی ڕووبەری هێرش",

@@ -65,13 +65,7 @@ from scanner_worker.maintenance import (
     run_org_purge_job,
 )
 from scanner_worker.metrics import WorkerMetricsRecorder
-from scanner_worker.plugins import (
-    ApiSecurityPlugin,
-    EmailSecurityPlugin,
-    PassiveHttpHygienePlugin,
-    SubfinderPlugin,
-    TechFingerprintPlugin,
-)
+from scanner_worker.plugins import build_default_plugins
 from scanner_worker.reporting import (
     BuiltReportResult,
     ExecutiveReportData,
@@ -88,17 +82,6 @@ logger = get_logger(__name__)
 
 
 _PHASE_ORDER: tuple[ExecutionPhase, ...] = ("recon", "probe", "scan")
-
-
-def build_default_plugins() -> tuple[BaseScannerPlugin, ...]:
-    """Return the default curated, non-overlapping 3-phase scanner plugin pipeline."""
-    return (
-        SubfinderPlugin(),
-        EmailSecurityPlugin(),
-        TechFingerprintPlugin(emit_version_disclosure=False),
-        PassiveHttpHygienePlugin(),
-        ApiSecurityPlugin(),
-    )
 
 
 def _merge_discovered_assets(

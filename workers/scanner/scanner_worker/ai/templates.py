@@ -662,6 +662,83 @@ _TEMPLATES: dict[tuple[str, str], _FallbackTemplate] = {
         ),
         code_fix_snippet="# Audit DNS zone records and remove unused wildcard (*) A/CNAME entries.",
     ),
+    ("js_analyzer", "js_exposed_secret"): _FallbackTemplate(
+        executive_summary=(
+            "A high-confidence hardcoded API key, token, or private key marker was detected "
+            "inside a publicly served client-side JavaScript bundle."
+        ),
+        business_risk=(
+            "Anyone loading the website can extract embedded credentials directly from browser "
+            "network responses to access cloud infrastructure, payment accounts, or source code."
+        ),
+        false_positive_prob=0.05,
+        false_positive_reason=(
+            "High-precision provider prefix and format matched inside a served same-origin script."
+        ),
+        remediation_steps=(
+            "Immediately revoke and rotate the exposed credential with the upstream provider.",
+            (
+                "Remove the hardcoded secret from frontend code and move privileged calls "
+                "to a backend."
+            ),
+            (
+                "Enable pre-commit and CI secret scanning to block future client-side "
+                "credential leaks."
+            ),
+        ),
+        code_fix_snippet=(
+            "// Move secret-bearing calls to a server-side API route:\n"
+            "// Frontend calls /api/proxy; backend reads process.env.PROVIDER_SECRET_KEY."
+        ),
+    ),
+    ("js_analyzer", "js_sourcemap_exposed"): _FallbackTemplate(
+        executive_summary=(
+            "A publicly downloadable JavaScript source map (.js.map) was confirmed on the web "
+            "server, exposing original unminified source file structure and symbol names."
+        ),
+        business_risk=(
+            "Public source maps accelerate attacker reverse-engineering of proprietary business "
+            "logic, hidden API routes, validation rules, and subtle client-side vulnerabilities."
+        ),
+        false_positive_prob=0.05,
+        false_positive_reason=(
+            "HTTP 200 response decoded as valid JSON containing integer version and sources array."
+        ),
+        remediation_steps=(
+            "Disable public production source maps in your bundler (e.g., Next.js, Vite, Webpack).",
+            "Upload source maps privately to Sentry or Datadog during CI instead of serving them.",
+            "Block public access to *.map files at your CDN or reverse proxy.",
+        ),
+        code_fix_snippet=(
+            "# Next.js (next.config.ts)\n"
+            "export default { productionBrowserSourceMaps: false };\n"
+            "# Nginx\n"
+            "location ~* \\.map$ { return 404; }"
+        ),
+    ),
+    ("js_analyzer", "js_internal_endpoints_discovered"): _FallbackTemplate(
+        executive_summary=(
+            "Client-side JavaScript bundles reference internal, GraphQL, or administrative API "
+            "route paths that expand the observable application attack surface."
+        ),
+        business_risk=(
+            "While frontend route references are normal for SPAs, any administrative or internal "
+            "endpoint lacking strict server-side authorization can be invoked directly."
+        ),
+        false_positive_prob=0.20,
+        false_positive_reason=(
+            "Informational inventory extracted passively from quoted route literals in JS bundles."
+        ),
+        remediation_steps=(
+            "Review every discovered /api, /graphql, /internal, and /admin path in the evidence.",
+            "Confirm server-side authentication and RBAC checks protect every non-public endpoint.",
+            "Remove dead or debug route references from production frontend builds.",
+        ),
+        code_fix_snippet=(
+            "# Enforce authentication and RBAC server-side on every discovered API route;\n"
+            "# never rely on frontend route obscurity for authorization."
+        ),
+    ),
 }
 
 _LOCALIZED_SEVERITY: dict[ReportLanguage, dict[str, str]] = {
@@ -816,6 +893,18 @@ _LOCALIZED_CHECK_TITLES: dict[tuple[str, str], dict[str, str]] = {
     ("subfinder", "recon_subdomain_cap_reached"): {
         "ckb": "گەیشتن بە سنووری ژمارەی سەبدۆمەین یان لابردنی Wildcard DNS",
         "ar": "بلوغ الحد الأقصى للنطاقات الفرعية أو تصفية Wildcard DNS",
+    },
+    ("js_analyzer", "js_exposed_secret"): {
+        "ckb": "ئاشکرابوونی کلیلی نهێنی (API Key یان Token) لە کۆدی JavaScript",
+        "ar": "كشف مفتاح سري أو رمز مصادقة مضمّن في ملفات JavaScript العامة",
+    },
+    ("js_analyzer", "js_sourcemap_exposed"): {
+        "ckb": "دەستگەیشتنی گشتی بە پەڕگەی Source Map (.js.map)",
+        "ar": "انكشاف ملفات خرائط المصدر (.js.map) للعامة في بيئة الإنتاج",
+    },
+    ("js_analyzer", "js_internal_endpoints_discovered"): {
+        "ckb": "دۆزینەوەی ناونیشانە ناوخۆییەکانی API لە کۆدی JavaScript",
+        "ar": "اكتشاف مسارات API داخلية مذكورة في ملفات JavaScript العامة",
     },
 }
 

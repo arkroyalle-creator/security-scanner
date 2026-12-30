@@ -941,6 +941,7 @@ def test_registered_default_plugins_have_unique_ids_and_ordered_phases() -> None
         "tech_fingerprint",
         "passive_http_hygiene",
         "api_security",
+        "js_analyzer",
     }
     phase_map = {p.plugin_id: p.execution_phase for p in plugins}
     assert phase_map["subfinder"] == "recon"
@@ -948,3 +949,4 @@ def test_registered_default_plugins_have_unique_ids_and_ordered_phases() -> None
     assert phase_map["tech_fingerprint"] == "probe"
     assert phase_map["passive_http_hygiene"] == "scan"
     assert phase_map["api_security"] == "scan"
+    assert phase_map["js_analyzer"] == "scan"

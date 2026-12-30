@@ -16,6 +16,7 @@ import type {
   NotificationChannelListResponse,
   NotificationChannelRecord,
   OrgSettingsRecord,
+  OrgUsageResponse,
   ProblemDetail,
   PublicInstantCheckResponse,
   ReportLanguage,
@@ -331,6 +332,49 @@ export async function downloadScanReportPdf(
   return { blob, filename };
 }
 
+export async function downloadScanSarif(
+  creds: WorkspaceCredentials,
+  scanId: string,
+): Promise<{ blob: Blob; filename: string }> {
+  const orgId = encodeURIComponent(creds.organizationId.trim());
+  const headers: Record<string, string> = {
+    Accept: "application/sarif+json",
+    ...buildAuthHeaders(creds),
+  };
+
+  let response: Response;
+  try {
+    response = await fetch(
+      `${API_BASE_URL}/api/v1/orgs/${orgId}/scans/${encodeURIComponent(scanId)}/report.sarif`,
+      {
+        method: "GET",
+        headers,
+        cache: "no-store",
+      },
+    );
+  } catch (err) {
+    const message =
+      err instanceof Error ? err.message : "Network error while fetching SARIF.";
+    throw new ApiError(0, {
+      type: "urn:secscan:error:network",
+      title: "SARIF Download Failed",
+      status: 0,
+      detail: message,
+      request_id: null,
+    });
+  }
+
+  if (!response.ok) {
+    throw await parseApiError(response);
+  }
+
+  const disposition = response.headers.get("Content-Disposition") || "";
+  const match = /filename="([^"]+)"/.exec(disposition);
+  const filename = match?.[1] || `secscan-${scanId}.sarif`;
+  const blob = await response.blob();
+  return { blob, filename };
+}
+
 // ---------------------------------------------------------------------------
 // Findings & Human Triage Workflow
 // ---------------------------------------------------------------------------
@@ -459,6 +503,15 @@ export async function updateOrgSettings(
     method: "PATCH",
     creds,
     body: { report_language: reportLanguage },
+  });
+}
+
+export async function getOrgUsage(
+  creds: WorkspaceCredentials,
+): Promise<OrgUsageResponse> {
+  const orgId = encodeURIComponent(creds.organizationId.trim());
+  return requestJson<OrgUsageResponse>(`/api/v1/orgs/${orgId}/usage`, {
+    creds,
   });
 }
 

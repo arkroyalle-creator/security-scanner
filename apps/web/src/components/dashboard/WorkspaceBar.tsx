@@ -13,11 +13,17 @@ import {
 } from "lucide-react";
 
 import { useLanguage } from "@/components/LanguageProvider";
-import type { ReportLanguage, WorkspaceCredentials } from "@/lib/types";
+import type {
+  OrgUsageResponse,
+  PlanTier,
+  ReportLanguage,
+  WorkspaceCredentials,
+} from "@/lib/types";
 
 interface WorkspaceBarProps {
   credentials: WorkspaceCredentials;
   connected: boolean;
+  usage: OrgUsageResponse | null;
   reportLanguage: ReportLanguage | null;
   reportLanguageSaving: boolean;
   reportLanguageSaved: boolean;
@@ -26,9 +32,28 @@ interface WorkspaceBarProps {
   onDisconnect: () => void;
 }
 
+const PLAN_BADGE_STYLES: Record<PlanTier, string> = {
+  free: "border-slate-600 bg-slate-800/80 text-slate-200",
+  starter: "border-cyan-500/40 bg-cyan-500/15 text-cyan-300",
+  pro: "border-emerald-500/40 bg-emerald-500/15 text-emerald-300",
+  agency: "border-purple-500/40 bg-purple-500/15 text-purple-300",
+};
+
+function usagePercent(used: number, max: number): number {
+  if (max <= 0) return 0;
+  return Math.min(100, Math.max(0, Math.round((used / max) * 100)));
+}
+
+function barColor(pct: number): string {
+  if (pct >= 100) return "bg-rose-500";
+  if (pct >= 80) return "bg-amber-400";
+  return "bg-emerald-400";
+}
+
 export function WorkspaceBar({
   credentials,
   connected,
+  usage,
   reportLanguage,
   reportLanguageSaving,
   reportLanguageSaved,
@@ -160,6 +185,94 @@ export function WorkspaceBar({
           )}
         </div>
       </div>
+
+      {connected && usage && (
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-2.5 border-t border-slate-800/80 bg-slate-950/45 px-5 py-2.5 text-xs">
+          <div className="flex items-center gap-2">
+            <span className="text-[11px] font-medium text-slate-400">
+              {dict.usage.planLabel}
+            </span>
+            <span
+              dir="ltr"
+              className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider ${
+                PLAN_BADGE_STYLES[usage.plan_tier]
+              }`}
+            >
+              {usage.plan_tier}
+            </span>
+          </div>
+
+          <div className="flex min-w-[140px] flex-col gap-1">
+            <div className="flex items-center justify-between gap-2 text-[11px]">
+              <span className="text-slate-400">{dict.usage.domainsLabel}</span>
+              <span dir="ltr" className="font-mono font-semibold text-slate-200">
+                {usage.domains_used} / {usage.max_domains}
+              </span>
+            </div>
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+              <div
+                className={`h-full rounded-full transition-all ${barColor(
+                  usagePercent(usage.domains_used, usage.max_domains),
+                )}`}
+                style={{
+                  width: `${usagePercent(usage.domains_used, usage.max_domains)}%`,
+                }}
+              />
+            </div>
+          </div>
+
+          <div className="flex min-w-[165px] flex-col gap-1">
+            <div className="flex items-center justify-between gap-2 text-[11px]">
+              <span className="text-slate-400">
+                {dict.usage.monthlyScansLabel}
+              </span>
+              <span dir="ltr" className="font-mono font-semibold text-slate-200">
+                {usage.scans_used_this_month} / {usage.max_scans_per_month}
+              </span>
+            </div>
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+              <div
+                className={`h-full rounded-full transition-all ${barColor(
+                  usagePercent(
+                    usage.scans_used_this_month,
+                    usage.max_scans_per_month,
+                  ),
+                )}`}
+                style={{
+                  width: `${usagePercent(
+                    usage.scans_used_this_month,
+                    usage.max_scans_per_month,
+                  )}%`,
+                }}
+              />
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 text-[11px]">
+            <span className="text-slate-400">
+              {dict.usage.activeApiKeysLabel}:
+            </span>
+            <span
+              dir="ltr"
+              className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono font-semibold text-cyan-300"
+            >
+              {usage.active_api_keys}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1.5 text-[11px]">
+            <span className="text-slate-400">
+              {dict.usage.subdomainCapLabel}:
+            </span>
+            <span
+              dir="ltr"
+              className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono font-semibold text-slate-200"
+            >
+              {usage.max_subdomains_per_domain}
+            </span>
+          </div>
+        </div>
+      )}
 
       {expanded && (
         <form

@@ -347,3 +347,31 @@ export interface ApiKeyCreateResponse extends ApiKeyItem {
 export interface ApiKeyListResponse {
   items: ApiKeyItem[];
 }
+
+export type PlanTier = "free" | "starter" | "pro" | "agency";
+
+export interface PlanEntitlements {
+  plan_tier: PlanTier;
+  monthly_price_usd: number;
+  max_domains: number;
+  max_subdomains_per_domain: number;
+  max_scans_per_month: number;
+  max_seats: number;
+  active_nuclei_enabled: boolean;
+  white_label_pdf: boolean;
+  api_keys_enabled: boolean;
+  notification_channels_allowed: string[];
+}
+
+export interface OrgUsageResponse {
+  organization_id: string;
+  plan_tier: PlanTier;
+  billing_provider: string;
+  domains_used: number;
+  max_domains: number;
+  scans_used_this_month: number;
+  max_scans_per_month: number;
+  max_subdomains_per_domain: number;
+  active_api_keys: number;
+  entitlements: PlanEntitlements;
+}

@@ -22,11 +22,13 @@ import { WorkspaceBar } from "@/components/dashboard/WorkspaceBar";
 import {
   ApiError,
   getOrgSettings,
+  getOrgUsage,
   listDomains,
   updateOrgSettings,
 } from "@/lib/api-client";
 import type {
   DomainRecord,
+  OrgUsageResponse,
   ReportLanguage,
   WorkspaceCredentials,
 } from "@/lib/types";
@@ -70,6 +72,7 @@ export function DashboardShell() {
   const [reportLanguage, setReportLanguage] = useState<ReportLanguage | null>(
     null,
   );
+  const [usage, setUsage] = useState<OrgUsageResponse | null>(null);
   const [reportLanguageSaving, setReportLanguageSaving] = useState(false);
   const [reportLanguageSaved, setReportLanguageSaved] = useState(false);
 
@@ -121,25 +124,30 @@ export function DashboardShell() {
     }
   }, [credentials]);
 
-  const refreshSettings = useCallback(async () => {
+  const refreshSettingsAndUsage = useCallback(async () => {
     if (!isConnected(credentials)) {
       setReportLanguage(null);
+      setUsage(null);
       return;
     }
-    try {
-      const settings = await getOrgSettings(credentials);
-      setReportLanguage(settings.report_language);
-    } catch {
-      // Domain fetch surfaces auth/connectivity errors; avoid duplicate error banners.
+    const [settingsRes, usageRes] = await Promise.allSettled([
+      getOrgSettings(credentials),
+      getOrgUsage(credentials),
+    ]);
+    if (settingsRes.status === "fulfilled") {
+      setReportLanguage(settingsRes.value.report_language);
+    }
+    if (usageRes.status === "fulfilled") {
+      setUsage(usageRes.value);
     }
   }, [credentials]);
 
   useEffect(() => {
     if (hydrated && connected) {
       void refreshDomains();
-      void refreshSettings();
+      void refreshSettingsAndUsage();
     }
-  }, [hydrated, connected, refreshDomains, refreshSettings]);
+  }, [hydrated, connected, refreshDomains, refreshSettingsAndUsage]);
 
   async function handleChangeReportLanguage(nextLang: ReportLanguage) {
     if (!isConnected(credentials)) return;
@@ -175,6 +183,7 @@ export function DashboardShell() {
     setDomains([]);
     setDomainsError(null);
     setReportLanguage(null);
+    setUsage(null);
     setReportLanguageSaved(false);
     try {
       window.sessionStorage.removeItem(SESSION_STORAGE_KEY);
@@ -209,6 +218,7 @@ export function DashboardShell() {
         <WorkspaceBar
           credentials={credentials}
           connected={connected}
+          usage={usage}
           reportLanguage={reportLanguage}
           reportLanguageSaving={reportLanguageSaving}
           reportLanguageSaved={reportLanguageSaved}
@@ -266,8 +276,13 @@ export function DashboardShell() {
           credentials={credentials}
           domains={domains}
           loading={domainsLoading}
-          onRefresh={refreshDomains}
-          onScanTriggered={() => setScanRefreshSignal((n) => n + 1)}
+          onRefresh={async () => {
+            await Promise.all([refreshDomains(), refreshSettingsAndUsage()]);
+          }}
+          onScanTriggered={() => {
+            setScanRefreshSignal((n) => n + 1);
+            void refreshSettingsAndUsage();
+          }}
         />
       ) : activeTab === "assets" ? (
         <AssetsTab credentials={credentials} domains={domains} />

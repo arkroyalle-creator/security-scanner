@@ -1,8 +1,18 @@
 """Non-destructive scanner plugins implementing BaseScannerPlugin."""
 
+from scanner_worker.contracts import BaseScannerPlugin
 from scanner_worker.plugins.api_security_plugin import ApiSecurityPlugin
 from scanner_worker.plugins.dns_hygiene_plugin import DnsHygienePlugin
 from scanner_worker.plugins.email_security_plugin import EmailSecurityPlugin
+from scanner_worker.plugins.js_analyzer_plugin import (
+    JsAnalyzerPlugin,
+    RedactedSecretMatch,
+    extract_api_endpoints,
+    extract_same_scope_script_urls,
+    extract_sourcemap_url,
+    is_valid_sourcemap_json,
+    scan_js_for_secrets,
+)
 from scanner_worker.plugins.nuclei_plugin import NucleiSafePlugin
 from scanner_worker.plugins.passive_http_plugin import PassiveHttpHygienePlugin
 from scanner_worker.plugins.subfinder_plugin import SubfinderPlugin, is_in_scope_subdomain
@@ -13,16 +23,37 @@ from scanner_worker.plugins.tech_fingerprint_plugin import (
 )
 from scanner_worker.plugins.wildcard_filter import WildcardFilter
 
+
+def build_default_plugins() -> tuple[BaseScannerPlugin, ...]:
+    """Return the default curated, non-overlapping 3-phase scanner plugin pipeline (6 plugins)."""
+    return (
+        SubfinderPlugin(),
+        EmailSecurityPlugin(),
+        TechFingerprintPlugin(emit_version_disclosure=False),
+        PassiveHttpHygienePlugin(),
+        ApiSecurityPlugin(),
+        JsAnalyzerPlugin(),
+    )
+
+
 __all__ = [
     "ApiSecurityPlugin",
     "DnsHygienePlugin",
     "EmailSecurityPlugin",
+    "JsAnalyzerPlugin",
     "NucleiSafePlugin",
     "PassiveHttpHygienePlugin",
+    "RedactedSecretMatch",
     "SubfinderPlugin",
     "TechFingerprintPlugin",
     "TechFingerprintResult",
     "WildcardFilter",
+    "build_default_plugins",
+    "extract_api_endpoints",
+    "extract_same_scope_script_urls",
+    "extract_sourcemap_url",
     "fingerprint_http_response",
     "is_in_scope_subdomain",
+    "is_valid_sourcemap_json",
+    "scan_js_for_secrets",
 ]

@@ -35,9 +35,37 @@ const STATUS_MAP: Record<string, { badge: string; dot: string }> = {
   },
   queued: {
     badge: "border-cyan-500/40 bg-cyan-500/15 text-cyan-300",
-    dot: "bg-cyan-400",
+    dot: "bg-cyan-400 animate-pulse",
+  },
+  pending: {
+    badge: "border-cyan-500/40 bg-cyan-500/15 text-cyan-300",
+    dot: "bg-cyan-400 animate-pulse",
+  },
+  verifying_dns: {
+    badge: "border-cyan-500/40 bg-cyan-500/15 text-cyan-300",
+    dot: "bg-cyan-400 animate-pulse",
   },
   running: {
+    badge: "border-cyan-500/40 bg-cyan-500/15 text-cyan-300",
+    dot: "bg-cyan-400 animate-pulse",
+  },
+  recon_running: {
+    badge: "border-cyan-500/40 bg-cyan-500/15 text-cyan-300",
+    dot: "bg-cyan-400 animate-pulse",
+  },
+  scan_running: {
+    badge: "border-cyan-500/40 bg-cyan-500/15 text-cyan-300",
+    dot: "bg-cyan-400 animate-pulse",
+  },
+  diff_computing: {
+    badge: "border-cyan-500/40 bg-cyan-500/15 text-cyan-300",
+    dot: "bg-cyan-400 animate-pulse",
+  },
+  ai_triaging: {
+    badge: "border-cyan-500/40 bg-cyan-500/15 text-cyan-300",
+    dot: "bg-cyan-400 animate-pulse",
+  },
+  report_generating: {
     badge: "border-cyan-500/40 bg-cyan-500/15 text-cyan-300",
     dot: "bg-cyan-400 animate-pulse",
   },
