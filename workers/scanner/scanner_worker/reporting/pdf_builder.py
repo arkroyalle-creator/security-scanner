@@ -274,6 +274,7 @@ _BIDI_LTR_TOKEN_RE = re.compile(
     r"|Code\s*Fix"
     r"|passive_http_hygiene|api_security|js_analyzer|tls_deep_audit"
     r"|email_security|tech_fingerprint|subfinder|subdomain_takeover_risk"
+    r"|sensitive_exposure|nuclei_safe"
     r"|mock-target"
     r"|_dmarc|_mta-sts|v=spf1|v=DMARC1|v=STSv1|p=none|p=quarantine|p=reject"
     r")\b"

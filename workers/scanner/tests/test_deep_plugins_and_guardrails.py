@@ -566,6 +566,7 @@ async def test_nuclei_safe_plugin_gracefully_skips_when_binary_missing() -> None
     plugin = NucleiSafePlugin(binary="nonexistent-nuclei-binary-xyz")
     result = await plugin.run(_make_ctx())
     assert result.error is None
+    assert result.status == "skipped_binary_unavailable"
     assert result.findings == ()
     assert result.assets == ()
 
@@ -609,6 +610,7 @@ async def test_nuclei_safe_plugin_invokes_runner_with_safe_config_flags() -> Non
         "-silent",
         "-u",
         "https://app.example.com",
+        "--",
     )
     assert len(result.findings) == 1
     assert result.findings[0].check_id == "tls-version-detect"

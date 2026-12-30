@@ -18,7 +18,14 @@ if TYPE_CHECKING:
 Severity = Literal["critical", "high", "medium", "low", "info"]
 AssetType = Literal["subdomain", "http_service", "api_endpoint", "ip_address"]
 ExecutionPhase = Literal["recon", "probe", "scan"]
-PluginStatus = Literal["ok", "error", "timeout", "throttled_aborted", "skipped"]
+PluginStatus = Literal[
+    "ok",
+    "error",
+    "timeout",
+    "throttled_aborted",
+    "skipped",
+    "skipped_binary_unavailable",
+]
 
 
 class DiscoveredAsset(BaseModel):
@@ -58,6 +65,11 @@ class UnifiedFinding(BaseModel):
     def rule_id(self) -> str:
         """Canonical rule/check identifier alias."""
         return self.check_id
+
+    @property
+    def raw_evidence(self) -> dict[str, Any]:
+        """Backward-compatible alias for redacted evidence payload."""
+        return self.evidence
 
     @property
     def normalized_target(self) -> str:
@@ -112,6 +124,7 @@ class BaseScannerPlugin(ABC):
     plugin_id: str
     version: str = "1.0.0"
     execution_phase: ExecutionPhase = "scan"
+    requires_verified_domain: bool = True
     timeout_seconds: float = 20.0
 
     @property

@@ -13,8 +13,26 @@ from scanner_worker.plugins.js_analyzer_plugin import (
     is_valid_sourcemap_json,
     scan_js_for_secrets,
 )
-from scanner_worker.plugins.nuclei_plugin import NucleiSafePlugin
+from scanner_worker.plugins.nuclei_plugin import (
+    FORBIDDEN_NUCLEI_TAGS,
+    NucleiPlugin,
+    NucleiSafePlugin,
+    parse_nuclei_jsonl,
+    resolve_default_nuclei_config,
+    validate_safe_nuclei_config,
+)
 from scanner_worker.plugins.passive_http_plugin import PassiveHttpHygienePlugin
+from scanner_worker.plugins.sensitive_exposure_plugin import (
+    ExposureFetcherProtocol,
+    ExposureFetchResponse,
+    HttpxExposureFetcher,
+    SensitiveExposurePlugin,
+    Soft404Baseline,
+    build_soft404_baseline,
+    extract_dotenv_key_names,
+    is_html_response,
+    is_soft_404_match,
+)
 from scanner_worker.plugins.subfinder_plugin import SubfinderPlugin, is_in_scope_subdomain
 from scanner_worker.plugins.takeover_risk_plugin import (
     TAKEOVER_SIGNATURES,
@@ -36,7 +54,7 @@ from scanner_worker.plugins.wildcard_filter import WildcardFilter
 
 
 def build_default_plugins() -> tuple[BaseScannerPlugin, ...]:
-    """Return the default curated, non-overlapping 3-phase scanner plugin pipeline (8 plugins)."""
+    """Return the default curated, non-overlapping 3-phase scanner plugin pipeline (9 plugins)."""
     return (
         SubfinderPlugin(),
         EmailSecurityPlugin(),
@@ -46,18 +64,26 @@ def build_default_plugins() -> tuple[BaseScannerPlugin, ...]:
         ApiSecurityPlugin(),
         JsAnalyzerPlugin(),
         SubdomainTakeoverRiskPlugin(),
+        SensitiveExposurePlugin(),
     )
 
 
 __all__ = [
+    "FORBIDDEN_NUCLEI_TAGS",
     "TAKEOVER_SIGNATURES",
     "ApiSecurityPlugin",
     "DnsHygienePlugin",
     "EmailSecurityPlugin",
+    "ExposureFetchResponse",
+    "ExposureFetcherProtocol",
+    "HttpxExposureFetcher",
     "JsAnalyzerPlugin",
+    "NucleiPlugin",
     "NucleiSafePlugin",
     "PassiveHttpHygienePlugin",
     "RedactedSecretMatch",
+    "SensitiveExposurePlugin",
+    "Soft404Baseline",
     "SubdomainTakeoverRiskPlugin",
     "SubfinderPlugin",
     "TakeoverSignature",
@@ -67,13 +93,20 @@ __all__ = [
     "TlsHandshakeSnapshot",
     "WildcardFilter",
     "build_default_plugins",
+    "build_soft404_baseline",
     "extract_api_endpoints",
+    "extract_dotenv_key_names",
     "extract_same_scope_script_urls",
     "extract_sourcemap_url",
     "fingerprint_http_response",
     "hostname_matches_san",
+    "is_html_response",
     "is_in_scope_subdomain",
+    "is_soft_404_match",
     "is_valid_sourcemap_json",
     "match_takeover_provider",
+    "parse_nuclei_jsonl",
+    "resolve_default_nuclei_config",
     "scan_js_for_secrets",
+    "validate_safe_nuclei_config",
 ]

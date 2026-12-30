@@ -944,6 +944,7 @@ def test_registered_default_plugins_have_unique_ids_and_ordered_phases() -> None
         "api_security",
         "js_analyzer",
         "subdomain_takeover_risk",
+        "sensitive_exposure",
     }
     phase_map = {p.plugin_id: p.execution_phase for p in plugins}
     assert phase_map["subfinder"] == "recon"
@@ -954,3 +955,4 @@ def test_registered_default_plugins_have_unique_ids_and_ordered_phases() -> None
     assert phase_map["api_security"] == "scan"
     assert phase_map["js_analyzer"] == "scan"
     assert phase_map["subdomain_takeover_risk"] == "scan"
+    assert phase_map["sensitive_exposure"] == "scan"

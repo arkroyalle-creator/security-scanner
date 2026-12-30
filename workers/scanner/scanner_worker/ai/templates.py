@@ -878,6 +878,161 @@ _TEMPLATES: dict[tuple[str, str], _FallbackTemplate] = {
             "sudo certbot certonly --nginx -d example.com -d api.example.com"
         ),
     ),
+    ("sensitive_exposure", "exposed_git_metadata"): _FallbackTemplate(
+        executive_summary=(
+            "The web server publicly exposes Git repository metadata at /.git/HEAD, confirming "
+            "that source-control internals are reachable from the internet."
+        ),
+        business_risk=(
+            "Attackers can reconstruct proprietary application source code, commit history, "
+            "internal architecture, and historically committed credentials directly from the "
+            "exposed .git object store."
+        ),
+        false_positive_prob=0.02,
+        false_positive_reason=(
+            "Non-HTML 200 OK response at /.git/HEAD matched a valid Git symbolic ref or commit SHA."
+        ),
+        remediation_steps=(
+            "Block HTTP access to /.git and all hidden dotfile paths at Nginx, Apache, or the CDN.",
+            "Remove .git directories from production build artifacts and container images.",
+            "Audit repository history for secrets and rotate any exposed credentials immediately.",
+        ),
+        code_fix_snippet=(
+            "# Nginx: deny access to .git and all hidden files (except .well-known)\n"
+            "location ~ /\\.(?!well-known) {\n"
+            "    deny all;\n"
+            "    return 404;\n"
+            "}"
+        ),
+    ),
+    ("sensitive_exposure", "exposed_dotenv_file"): _FallbackTemplate(
+        executive_summary=(
+            "A publicly downloadable /.env configuration file was detected containing "
+            "application environment variable assignments (only key names were recorded)."
+        ),
+        business_risk=(
+            "Exposed .env files frequently hold database URLs, cloud API keys, signing secrets, "
+            "and SMTP credentials, enabling immediate full account or infrastructure compromise."
+        ),
+        false_positive_prob=0.02,
+        false_positive_reason=(
+            "Non-HTML 200 OK response at /.env contained multiple valid KEY=VALUE assignments "
+            "distinct from the host soft-404 baseline."
+        ),
+        remediation_steps=(
+            "Remove /.env from the web root and block hidden dotfile paths at the reverse proxy.",
+            "Rotate every credential, API key, and signing secret listed in the exposed key names.",
+            "Inject runtime configuration via OS environment variables or a secret manager.",
+        ),
+        code_fix_snippet=(
+            "# Apache (.htaccess or vhost): block .env and dotfiles\n"
+            '<FilesMatch "^\\.env">\n'
+            "    Require all denied\n"
+            "</FilesMatch>"
+        ),
+    ),
+    ("sensitive_exposure", "exposed_spring_actuator_or_debug"): _FallbackTemplate(
+        executive_summary=(
+            "An internal runtime diagnostic endpoint (/actuator/env or /debug/pprof/) is "
+            "exposed publicly without authentication or network isolation."
+        ),
+        business_risk=(
+            "Public actuator or profiler interfaces leak runtime configuration, environment "
+            "properties, memory/goroutine profiles, and internal service topology—and can be "
+            "abused to degrade service availability or harvest credentials."
+        ),
+        false_positive_prob=0.03,
+        false_positive_reason=(
+            "Confirmed Spring Boot Actuator JSON schema or Go net/http/pprof HTML signature."
+        ),
+        remediation_steps=(
+            "Move management/profiler endpoints onto a private localhost or internal admin port.",
+            "Expose only non-sensitive liveness probes (e.g., /actuator/health) externally.",
+            "Block /actuator/* and /debug/pprof/* at the edge reverse proxy or API gateway.",
+        ),
+        code_fix_snippet=(
+            "# Spring Boot application.properties\n"
+            "management.server.address=127.0.0.1\n"
+            "management.endpoints.web.exposure.include=health\n"
+            "management.endpoint.env.enabled=false"
+        ),
+    ),
+    ("sensitive_exposure", "exposed_phpinfo_page"): _FallbackTemplate(
+        executive_summary=(
+            "A publicly accessible /phpinfo.php diagnostics page exposes detailed PHP runtime "
+            "versions, loaded extensions, file paths, and server environment settings."
+        ),
+        business_risk=(
+            "Information disclosed by phpinfo() accelerates targeted exploit selection by "
+            "revealing exact PHP/OS build versions, filesystem paths, and server variables."
+        ),
+        false_positive_prob=0.02,
+        false_positive_reason=(
+            "Confirmed 'PHP Version' alongside 'phpinfo()' / 'Zend Engine' markers on 200 OK."
+        ),
+        remediation_steps=(
+            "Delete phpinfo.php and any temporary diagnostic files from production servers.",
+            "Add CI/CD checks preventing diagnostic scripts from being deployed to public roots.",
+            "Disable phpinfo in production via disable_functions in php.ini if not required.",
+        ),
+        code_fix_snippet=(
+            "# php.ini hardening\n"
+            "disable_functions = phpinfo,exec,passthru,shell_exec,system\n"
+            "expose_php = Off"
+        ),
+    ),
+    ("sensitive_exposure", "exposed_apache_server_status"): _FallbackTemplate(
+        executive_summary=(
+            "Apache HTTP Server's /server-status dashboard (mod_status) is publicly accessible "
+            "from the internet without IP allowlisting or authentication."
+        ),
+        business_risk=(
+            "Exposed mod_status pages can disclose active client IP addresses, live requested "
+            "URLs (including sensitive query tokens), virtual host names, and worker utilization."
+        ),
+        false_positive_prob=0.02,
+        false_positive_reason=(
+            "Confirmed 'Apache Server Status' with live uptime/access metrics on 200 OK."
+        ),
+        remediation_steps=(
+            "Restrict <Location /server-status> to 'Require local' or an internal subnet.",
+            "Disable ExtendedStatus unless explicitly required by internal observability tools.",
+            "Disable mod_status completely if Apache server metrics are not actively consumed.",
+        ),
+        code_fix_snippet=(
+            "# Apache httpd.conf / status.conf\n"
+            "<Location /server-status>\n"
+            "    SetHandler server-status\n"
+            "    Require local\n"
+            "</Location>"
+        ),
+    ),
+    ("sensitive_exposure", "exposed_ds_store_file"): _FallbackTemplate(
+        executive_summary=(
+            "A macOS Finder metadata file (/.DS_Store) is publicly downloadable from the web "
+            "root, verified via its binary Apple Bud1 magic header."
+        ),
+        business_risk=(
+            "Attackers can parse .DS_Store records to enumerate hidden filenames, backup archives, "
+            "and unlinked administrative directories located alongside the web root."
+        ),
+        false_positive_prob=0.01,
+        false_positive_reason=(
+            "Non-HTML 200 OK response began with the exact 8-byte Apple Bud1 magic signature."
+        ),
+        remediation_steps=(
+            "Remove all .DS_Store files from the web root and deployment storage buckets.",
+            "Add .DS_Store to .gitignore, .dockerignore, and CI deployment packaging filters.",
+            "Block public requests matching dotfiles at the web server or CDN edge.",
+        ),
+        code_fix_snippet=(
+            "# Nginx: deny .DS_Store and hidden dotfiles\n"
+            "location ~ /\\.DS_Store$ {\n"
+            "    deny all;\n"
+            "    return 404;\n"
+            "}"
+        ),
+    ),
 }
 
 _LOCALIZED_SEVERITY: dict[ReportLanguage, dict[str, str]] = {
@@ -1068,6 +1223,30 @@ _LOCALIZED_CHECK_TITLES: dict[tuple[str, str], dict[str, str]] = {
     ("tls_deep_audit", "tls_san_hostname_mismatch"): {
         "ckb": "نەگونجانی ناوی دۆمەین لەگەڵ تۆماری SAN لە بڕوانامەی TLS",
         "ar": "عدم تطابق اسم المضيف مع سجلات SAN في شهادة TLS",
+    },
+    ("sensitive_exposure", "exposed_git_metadata"): {
+        "ckb": "ئاشکرابوونی زانیاری کۆگای Git لە ناونیشانی /.git/HEAD (CWE-538)",
+        "ar": "انكشاف بيانات مستودع Git على المسار /.git/HEAD (CWE-538)",
+    },
+    ("sensitive_exposure", "exposed_dotenv_file"): {
+        "ckb": "ئاشکرابوونی پەڕگەی ڕێکخستنی ژینگەیی /.env بۆ گشتی (CWE-538)",
+        "ar": "انكشاف ملف إعدادات البيئة /.env للعامة (CWE-538)",
+    },
+    ("sensitive_exposure", "exposed_spring_actuator_or_debug"): {
+        "ckb": "ئاشکرابوونی خاڵی دەستنیشانکردنی ناوخۆیی /actuator/env یان /debug/pprof/ (CWE-215)",
+        "ar": "انكشاف نقطة تشخيص داخلية /actuator/env أو /debug/pprof/ للعامة (CWE-215)",
+    },
+    ("sensitive_exposure", "exposed_phpinfo_page"): {
+        "ckb": "ئاشکرابوونی پەڕەی زانیاری سیستەمی /phpinfo.php (CWE-200)",
+        "ar": "انكشاف صفحة تشخيص الخادم /phpinfo.php للعامة (CWE-200)",
+    },
+    ("sensitive_exposure", "exposed_apache_server_status"): {
+        "ckb": "ئاشکرابوونی داشبۆردی دۆخی سێرڤەری Apache لە /server-status (CWE-200)",
+        "ar": "انكشاف لوحة حالة خادم Apache على المسار /server-status (CWE-200)",
+    },
+    ("sensitive_exposure", "exposed_ds_store_file"): {
+        "ckb": "ئاشکرابوونی پەڕگەی مێتاداتای macOS لە /.DS_Store (CWE-538)",
+        "ar": "انكشاف ملف بيانات تعريف المجلدات /.DS_Store (CWE-538)",
     },
 }
 
@@ -1499,6 +1678,67 @@ _LOCALIZED_BUSINESS_RISK: dict[tuple[str, str], dict[str, str]] = {
         "ar": (
             "ترفض المتصفحات وعملاء TLS الشهادات غير المطابقة لاسم المضيف، ما يتسبب في تعطل "
             "الاتصالات وعجز المستخدمين عن التحقق الموثوق من هوية الخادم."
+        ),
+    },
+    ("sensitive_exposure", "exposed_git_metadata"): {
+        "ckb": (
+            "کرانەوەی بوخچەی /.git ڕێگە بە هێرشبەران دەدات تەواوی کۆدی سەرچاوەی بەرنامە، "
+            "مێژووی گۆڕانکارییەکان و کلیلە نهێنییە تۆمارکراوەکان لە کۆگای Git دابگرن."
+        ),
+        "ar": (
+            "يتيح انكشاف مجلد /.git للمهاجمين إعادة بناء الشيفرة المصدرية الكاملة للتطبيق "
+            "وسجل التعديلات واستخراج المفاتيح والأسرار التي سبق حفظها في المستودع."
+        ),
+    },
+    ("sensitive_exposure", "exposed_dotenv_file"): {
+        "ckb": (
+            "پەڕگەی /.env زۆربەی کات کلیلەکانی API، زانیاری چوونەژوورەوەی بنکەدراوە و "
+            "نهێنییەکانی واژۆکردنی تێدایە و کرانەوەی بۆ گشتی مەترسی دەستبەسەرداگرتن دروست دەکات."
+        ),
+        "ar": (
+            "غالباً ما يحتوي ملف /.env على بيانات الاتصال بقاعدة البيانات ومفاتيح API وأسرار "
+            "التوقيع، ما يجعل انكشافه للعامة خطراً حرجاً يؤدي إلى اختراق فوري للبنية التحتية."
+        ),
+    },
+    ("sensitive_exposure", "exposed_spring_actuator_or_debug"): {
+        "ckb": (
+            "کرانەوەی خاڵەکانی /actuator/env یان /debug/pprof/ ڕێکخستنی ناوخۆیی سێرڤەر، "
+            "زانیاری یادگە و تۆپۆلۆژیای خزمەتگوزارییەکان ئاشکرا دەکات و دەکرێت بۆ خاوکردنەوەی "
+            "سێرڤەر یان دزینی کلیلە ژینگەییەکان بەکاربهێنرێت."
+        ),
+        "ar": (
+            "يكشف توفر /actuator/env أو /debug/pprof/ للعامة إعدادات التشغيل الداخلية والخصائص "
+            "البيئية ومعلومات الذاكرة، وقد يُستغل لاستخراج بيانات حساسة أو استنزاف موارد الخدمة."
+        ),
+    },
+    ("sensitive_exposure", "exposed_phpinfo_page"): {
+        "ckb": (
+            "پەڕەی /phpinfo.php وەشانی وردی PHP، مۆدیوڵە چالاکەکان، ڕێڕەوی پەڕگەکان و "
+            "ڕێکخستنی سێرڤەر ئاشکرا دەکات و دۆزینەوەی لاوازییەکان بۆ هێرشبەران خێراتر دەکات."
+        ),
+        "ar": (
+            "تكشف صفحة /phpinfo.php إصدار PHP الدقيق والوحدات المحمّلة ومسارات الملفات الداخلية "
+            "ومتغيرات البيئة، ما يسهّل على المهاجمين اختيار استغلالات موجهة بدقة ضد الخادم."
+        ),
+    },
+    ("sensitive_exposure", "exposed_apache_server_status"): {
+        "ckb": (
+            "داشبۆردی /server-status دەکرێت ناونیشانی IPـی بەکارهێنەران و داواکارییە چالاکەکان "
+            "پیشان بدات، کە نهێنی کڕیاران و تۆکنەکانی URL دەخاتە مەترسییەوە."
+        ),
+        "ar": (
+            "قد تعرض لوحة /server-status عناوين IP للزوار والطلبات النشطة والروابط الداخلية "
+            "الحيّة، ما يعرّض خصوصية المستخدمين والرموز المضمّنة في عناوين URL للانكشاف."
+        ),
+    },
+    ("sensitive_exposure", "exposed_ds_store_file"): {
+        "ckb": (
+            "شیکردنەوەی پەڕگەی /.DS_Store ڕێگە بە هێرشبەران دەدات ناوی پەڕگە شاردراوەکان، "
+            "پاشەکەوتەکان و بوخچە ناوخۆییەکانی ناو ڕووتی ماڵپەڕەکە بناسنەوە."
+        ),
+        "ar": (
+            "يتيح تحليل ملف /.DS_Store للمهاجمين سرد أسماء الملفات المخفية ونسخ الاحتياط "
+            "والمجلدات غير المفهرسة الموجودة داخل جذر الموقع."
         ),
     },
 }

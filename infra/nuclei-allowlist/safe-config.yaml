@@ -1,4 +1,4 @@
-# Curated non-destructive Nuclei execution profile (ARCHITECTURE.md §5.3)
+# Curated non-destructive Nuclei execution profile (ARCHITECTURE.md §5.3 / ADR-005)
 # Strictly authorized read-only hygiene & known-exposure checks; zero exploitation/fuzzing.
 tags:
   - misconfig
@@ -21,9 +21,19 @@ exclude-tags:
   - ssrf
   - takeover-active
 
+severity:
+  - critical
+  - high
+  - medium
+  - low
+  - info
+
 rate-limit: 15
 concurrency: 5
 timeout: 8
 retries: 1
 follow-redirects: false
 max-response-size: 2097152
+disable-update-check: true
+header:
+  - "User-Agent: SecScanBot/1.0 (+https://secscan.ai/responsible-scanning)"
