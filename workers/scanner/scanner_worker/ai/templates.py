@@ -402,6 +402,266 @@ _TEMPLATES: dict[tuple[str, str], _FallbackTemplate] = {
             '    headers["Vary"] = "Origin"'
         ),
     ),
+    ("email_security", "email_spf_multiple_records"): _FallbackTemplate(
+        executive_summary=(
+            "Multiple v=spf1 TXT records are published at the domain apex, causing an RFC 7208 "
+            "PermError that breaks SPF validation at receiving mail servers."
+        ),
+        business_risk=(
+            "SPF PermError causes legitimate emails to fail authentication or be rejected while "
+            "undermining anti-spoofing protections against phishing."
+        ),
+        false_positive_prob=0.02,
+        false_positive_reason="Multiple TXT records beginning with v=spf1 were directly observed.",
+        remediation_steps=(
+            "Combine all authorized include: and ip4:/ip6: mechanisms into a single v=spf1 record.",
+            "Delete duplicate v=spf1 TXT records at your DNS provider.",
+            "Keep the consolidated SPF record within 10 DNS lookups and end with '-all'.",
+        ),
+        code_fix_snippet=(
+            '@ IN TXT "v=spf1 include:_spf.google.com include:spf.mailprovider.com -all"'
+        ),
+    ),
+    ("email_security", "email_spf_permissive_all"): _FallbackTemplate(
+        executive_summary=(
+            "The domain's SPF TXT record ends with '+all', explicitly authorizing any host on the "
+            "internet to send email pretending to be from your domain."
+        ),
+        business_risk=(
+            "Allowing '+all' completely disables SPF spoofing protection and enables credible "
+            "phishing and business email compromise campaigns."
+        ),
+        false_positive_prob=0.02,
+        false_positive_reason="Explicit '+all' qualifier was observed in the live SPF TXT record.",
+        remediation_steps=(
+            "Replace '+all' with '-all' (hard fail) or '~all' (soft fail during rollout).",
+            "Enumerate all legitimate mail sending services via explicit include/ip mechanisms.",
+        ),
+        code_fix_snippet='@ IN TXT "v=spf1 include:_spf.yourmailprovider.com -all"',
+    ),
+    ("email_security", "email_spf_lookup_limit_exceeded"): _FallbackTemplate(
+        executive_summary=(
+            "The domain's SPF record references more than 10 DNS-querying mechanisms, violating "
+            "the RFC 7208 §4.6.4 evaluation limit and triggering SPF PermError."
+        ),
+        business_risk=(
+            "Mail providers reject or downgrade messages when SPF exceeds 10 lookups, hurting "
+            "deliverability and weakening DMARC alignment enforcement."
+        ),
+        false_positive_prob=0.05,
+        false_positive_reason="Static count of include/a/mx/ptr/exists/redirect exceeded 10.",
+        remediation_steps=(
+            "Remove retired marketing or transactional email includes from your SPF record.",
+            "Consolidate redundant a/mx/include directives or use managed SPF flattening.",
+            "Verify total recursive lookups remain <= 10 using an SPF validator.",
+        ),
+        code_fix_snippet='@ IN TXT "v=spf1 include:_spf.primarymail.com ip4:203.0.113.10 -all"',
+    ),
+    ("email_security", "email_spf_weak_all"): _FallbackTemplate(
+        executive_summary=(
+            "The domain's SPF record uses the neutral '?all' qualifier or omits an explicit "
+            "terminating 'all' or 'redirect=' policy."
+        ),
+        business_risk=(
+            "Without '-all' or '~all', receiving mail servers treat unauthorized senders neutrally "
+            "instead of rejecting or flagging spoofed emails."
+        ),
+        false_positive_prob=0.05,
+        false_positive_reason="Observed SPF record lacked '-all', '~all', and 'redirect='.",
+        remediation_steps=(
+            "Verify every legitimate outbound email sender is included in your SPF record.",
+            "Append '~all' during monitoring and tighten to '-all' once DMARC reports are clean.",
+        ),
+        code_fix_snippet='@ IN TXT "v=spf1 include:_spf.yourmailprovider.com -all"',
+    ),
+    ("email_security", "email_spf_missing"): _FallbackTemplate(
+        executive_summary=(
+            "The mail-enabled domain publishes MX records without any v=spf1 TXT record "
+            "authorizing legitimate outbound mail servers."
+        ),
+        business_risk=(
+            "Missing SPF records make it easier for attackers to forge emails from your domain "
+            "in phishing attacks targeting customers and staff."
+        ),
+        false_positive_prob=0.05,
+        false_positive_reason="Active MX records exist while no v=spf1 TXT record was published.",
+        remediation_steps=(
+            "List all legitimate outbound mail providers and transactional email services.",
+            "Publish a single v=spf1 TXT record ending in '~all' or '-all'.",
+        ),
+        code_fix_snippet='@ IN TXT "v=spf1 include:_spf.yourmailprovider.com -all"',
+    ),
+    ("email_security", "email_dmarc_missing"): _FallbackTemplate(
+        executive_summary=(
+            "No v=DMARC1 policy TXT record was found at _dmarc for this mail-enabled domain."
+        ),
+        business_risk=(
+            "Without DMARC, receiving mail servers lack policy directives to quarantine or reject "
+            "spoofed emails failing SPF/DKIM alignment."
+        ),
+        false_positive_prob=0.05,
+        false_positive_reason="MX records exist while _dmarc TXT returned no v=DMARC1 policy.",
+        remediation_steps=(
+            "Publish a _dmarc TXT record with p=none and rua= reporting to observe mail flows.",
+            "Confirm SPF and DKIM alignment for all authorized mail senders.",
+            "Escalate DMARC policy from p=none to p=quarantine and finally p=reject.",
+        ),
+        code_fix_snippet=(
+            '_dmarc IN TXT "v=DMARC1; p=quarantine; rua=mailto:dmarc@yourdomain.com; pct=100"'
+        ),
+    ),
+    ("email_security", "email_dmarc_none_no_reporting"): _FallbackTemplate(
+        executive_summary=(
+            "The domain publishes DMARC with p=none and no rua= aggregate reporting address, "
+            "providing neither spoofing enforcement nor telemetry visibility."
+        ),
+        business_risk=(
+            "Spoofed messages are delivered unhindered while security teams remain blind to "
+            "impersonation attempts or misconfigured senders."
+        ),
+        false_positive_prob=0.05,
+        false_positive_reason="DMARC record specified p=none without any rua= URI.",
+        remediation_steps=(
+            "Add a valid rua=mailto: aggregate reporting address to monitor sender alignment.",
+            "Review aggregate reports and upgrade DMARC policy to p=quarantine or p=reject.",
+        ),
+        code_fix_snippet=(
+            '_dmarc IN TXT "v=DMARC1; p=quarantine; rua=mailto:dmarc@yourdomain.com; pct=100"'
+        ),
+    ),
+    ("email_security", "email_dmarc_monitoring_only"): _FallbackTemplate(
+        executive_summary=(
+            "DMARC aggregate reporting (rua=) is configured, but enforcement remains at p=none "
+            "(monitoring-only mode)."
+        ),
+        business_risk=(
+            "While p=none provides visibility, unauthenticated spoofed emails impersonating your "
+            "domain are still delivered to recipient inboxes."
+        ),
+        false_positive_prob=0.10,
+        false_positive_reason="Organizations may intentionally run p=none during initial rollout.",
+        remediation_steps=(
+            "Review DMARC rua aggregate reports to verify all legitimate senders pass alignment.",
+            "Transition policy from p=none to p=quarantine and ultimately p=reject.",
+        ),
+        code_fix_snippet=(
+            '_dmarc IN TXT "v=DMARC1; p=reject; rua=mailto:dmarc@yourdomain.com; pct=100"'
+        ),
+    ),
+    ("email_security", "email_dmarc_partial_pct"): _FallbackTemplate(
+        executive_summary=(
+            "An enforcing DMARC policy (quarantine/reject) is configured with pct < 100, so a "
+            "fraction of unauthenticated spoofed messages bypass enforcement."
+        ),
+        business_risk=(
+            "Partial DMARC enforcement allows a percentage of forged phishing emails to still "
+            "reach recipient inboxes."
+        ),
+        false_positive_prob=0.10,
+        false_positive_reason=(
+            "Partial pct values are often used transiently during staged rollout."
+        ),
+        remediation_steps=(
+            "Verify no legitimate senders fail SPF/DKIM alignment in DMARC aggregate reports.",
+            "Raise pct=100 (or omit pct, which defaults to 100) for full policy enforcement.",
+        ),
+        code_fix_snippet=(
+            '_dmarc IN TXT "v=DMARC1; p=reject; rua=mailto:dmarc@yourdomain.com; pct=100"'
+        ),
+    ),
+    ("email_security", "email_dkim_no_common_selector"): _FallbackTemplate(
+        executive_summary=(
+            "No DKIM public key TXT record was detected under common provider selectors "
+            "(default, google, selector1, selector2, k1, s1, resend)."
+        ),
+        business_risk=(
+            "If DKIM signing is not enabled via a custom selector, forwarded emails fail SPF "
+            "and lack cryptographic sender integrity for DMARC alignment."
+        ),
+        false_positive_prob=0.45,
+        false_positive_reason=(
+            "Domains using custom or dated DKIM selectors will not match the 7 common names."
+        ),
+        remediation_steps=(
+            "Inspect an outbound message header to confirm whether a custom DKIM selector signs.",
+            "Enable 2048-bit DKIM signing in your mail provider if not already active.",
+        ),
+        code_fix_snippet=(
+            'selector1._domainkey IN TXT "v=DKIM1; k=rsa; p=<YOUR_2048BIT_PUBLIC_KEY>"'
+        ),
+    ),
+    ("email_security", "email_mta_sts_missing"): _FallbackTemplate(
+        executive_summary=(
+            "No MTA-STS policy TXT record (v=STSv1) was found at _mta-sts for this mail domain."
+        ),
+        business_risk=(
+            "Without MTA-STS, active network attackers can strip STARTTLS encryption on inbound "
+            "SMTP connections and eavesdrop on sensitive emails in transit."
+        ),
+        false_positive_prob=0.08,
+        false_positive_reason="DNS lookup for _mta-sts TXT returned no v=STSv1 record.",
+        remediation_steps=(
+            "Publish _mta-sts TXT with 'v=STSv1; id=<timestamp>' and host mta-sts policy file.",
+            "Serve https://mta-sts.yourdomain.com/.well-known/mta-sts.txt with mode: enforce.",
+        ),
+        code_fix_snippet='_mta-sts IN TXT "v=STSv1; id=20260101000000"',
+    ),
+    ("email_security", "dns_caa_missing"): _FallbackTemplate(
+        executive_summary=(
+            "No DNS Certification Authority Authorization (CAA) record restricts which "
+            "Certificate Authorities are permitted to issue TLS certificates for this domain."
+        ),
+        business_risk=(
+            "Without CAA restrictions, any publicly trusted Certificate Authority could be "
+            "misconfigured or abused to issue unauthorized certificates for your domain."
+        ),
+        false_positive_prob=0.05,
+        false_positive_reason="Live DNS CAA query returned zero authorization records.",
+        remediation_steps=(
+            "Inventory the Certificate Authorities used by your CDN, load balancers, and hosts.",
+            "Publish CAA 'issue' (and optional 'issuewild' / 'iodef') records at the domain apex.",
+        ),
+        code_fix_snippet='@ IN CAA 0 issue "letsencrypt.org"',
+    ),
+    ("tech_fingerprint", "tech_version_disclosure"): _FallbackTemplate(
+        executive_summary=(
+            "HTTP response headers expose explicit software version numbers via Server, "
+            "X-Powered-By, or X-AspNet-Version banners."
+        ),
+        business_risk=(
+            "Disclosing exact patch levels lets attackers rapidly correlate deployed services "
+            "against public CVE databases and automated exploit kits."
+        ),
+        false_positive_prob=0.05,
+        false_positive_reason="Explicit semantic version string matched in response headers.",
+        remediation_steps=(
+            "Disable server version tokens in your reverse proxy or web server configuration.",
+            "Strip X-Powered-By and X-AspNet-Version headers at the edge or application layer.",
+        ),
+        code_fix_snippet=(
+            "# Nginx\n"
+            "server_tokens off;\n"
+            "proxy_hide_header X-Powered-By;\n"
+            "proxy_hide_header X-AspNet-Version;"
+        ),
+    ),
+    ("subfinder", "recon_subdomain_cap_reached"): _FallbackTemplate(
+        executive_summary=(
+            "Passive subdomain reconnaissance either pruned wildcard DNS entries or reached "
+            "the organization's configured maximum subdomain scan cap."
+        ),
+        business_risk=(
+            "Unmonitored subdomains outside the active scan cap can harbor shadow services, "
+            "stale staging apps, or dangling DNS records."
+        ),
+        false_positive_prob=0.10,
+        false_positive_reason="Informational notice emitted when subdomain cap or pruning occurs.",
+        remediation_steps=(
+            "Review discovered subdomains and decommission unused staging or wildcard DNS records.",
+            "Increase plan subdomain limits if broader continuous coverage is required.",
+        ),
+        code_fix_snippet="# Audit DNS zone records and remove unused wildcard (*) A/CNAME entries.",
+    ),
 }
 
 _LOCALIZED_SEVERITY: dict[ReportLanguage, dict[str, str]] = {
@@ -500,6 +760,62 @@ _LOCALIZED_CHECK_TITLES: dict[tuple[str, str], dict[str, str]] = {
     ("api_security", "cors_reflected_origin_credentials"): {
         "ckb": "دووبارەکردنەوەی Originـی متمانەپێنەکراو لە CORS لەگەڵ Credentials",
         "ar": "عكس ترويسة Origin غير موثوقة في CORS مع تفعيل Credentials",
+    },
+    ("email_security", "email_spf_multiple_records"): {
+        "ckb": "بوونی چەندین تۆماری SPF (RFC 7208 PermError)",
+        "ar": "وجود عدة سجلات SPF متعارضة (RFC 7208 PermError)",
+    },
+    ("email_security", "email_spf_permissive_all"): {
+        "ckb": "بەکارهێنانی '+all' لە تۆماری SPF کە ڕێگە بە هەموو نێرەرێک دەدات",
+        "ar": "استخدام السياسة المتساهلة '+all' في سجل SPF",
+    },
+    ("email_security", "email_spf_lookup_limit_exceeded"): {
+        "ckb": "تێپەڕاندنی سنووری 10 گەڕانی DNS لە تۆماری SPF",
+        "ar": "تجاوز حد 10 عمليات استعلام DNS في سجل SPF",
+    },
+    ("email_security", "email_spf_weak_all"): {
+        "ckb": "لاوازی یان نەبوونی مەرجی کۆتایی (?all) لە تۆماری SPF",
+        "ar": "ضعف أو غياب محدّد الإغلاق (?all) في سجل SPF",
+    },
+    ("email_security", "email_spf_missing"): {
+        "ckb": "نەبوونی تۆماری SPF لەسەر دۆمەینی ئیمەیڵدار",
+        "ar": "غياب سجل SPF على نطاق يمتلك سجلات MX",
+    },
+    ("email_security", "email_dmarc_missing"): {
+        "ckb": "نەبوونی سیاسەتی DMARC لە تۆماری _dmarc",
+        "ar": "غياب سياسة DMARC في سجل _dmarc",
+    },
+    ("email_security", "email_dmarc_none_no_reporting"): {
+        "ckb": "سیاسەتی DMARC لەسەر p=none بەبێ ناونیشانی ڕاپۆرت (rua=)",
+        "ar": "سياسة DMARC عند p=none بدون عنوان تقارير (rua=)",
+    },
+    ("email_security", "email_dmarc_monitoring_only"): {
+        "ckb": "سیاسەتی DMARC تەنها بۆ چاودێرییە (p=none)",
+        "ar": "سياسة DMARC في وضع المراقبة فقط (p=none)",
+    },
+    ("email_security", "email_dmarc_partial_pct"): {
+        "ckb": "جێبەجێکردنی بەشێکی سیاسەتی DMARC (pct < 100)",
+        "ar": "تطبيق جزئي لسياسة DMARC بنسبة أقل من 100% (pct < 100)",
+    },
+    ("email_security", "email_dkim_no_common_selector"): {
+        "ckb": "نەدۆزینەوەی تۆماری DKIM لە سلێکتەرە باوەکاندا",
+        "ar": "عدم العثور على سجل DKIM ضمن المحدّدات الشائعة",
+    },
+    ("email_security", "email_mta_sts_missing"): {
+        "ckb": "نەبوونی تۆماری سیاسەتی MTA-STS بۆ پاراستنی SMTP TLS",
+        "ar": "غياب سجل سياسة MTA-STS لحماية تشفير SMTP TLS",
+    },
+    ("email_security", "dns_caa_missing"): {
+        "ckb": "نەبوونی تۆماری DNS CAA بۆ سنووردارکردنی بڕوانامەی TLS",
+        "ar": "غياب سجل DNS CAA لتقييد جهات إصدار شهادات TLS",
+    },
+    ("tech_fingerprint", "tech_version_disclosure"): {
+        "ckb": "ئاشکراکردنی وەشانی نەرمەکاڵا لە هێدەرەکانی HTTP",
+        "ar": "كشف إصدار البرنامج صراحةً في ترويسات استجابة HTTP",
+    },
+    ("subfinder", "recon_subdomain_cap_reached"): {
+        "ckb": "گەیشتن بە سنووری ژمارەی سەبدۆمەین یان لابردنی Wildcard DNS",
+        "ar": "بلوغ الحد الأقصى للنطاقات الفرعية أو تصفية Wildcard DNS",
     },
 }
 

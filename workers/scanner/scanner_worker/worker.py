@@ -3,10 +3,11 @@
 import asyncio
 import time
 import uuid
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, ClassVar, Literal
+from urllib.parse import urlsplit
 from uuid import UUID
 
 import structlog
@@ -29,6 +30,7 @@ from scanner_worker.config import WorkerSettingsConfig, get_worker_settings
 from scanner_worker.contracts import (
     BaseScannerPlugin,
     DiscoveredAsset,
+    ExecutionPhase,
     PluginContext,
     PluginResult,
     UnifiedFinding,
@@ -44,9 +46,11 @@ from scanner_worker.db import (
 )
 from scanner_worker.diff_engine import persist_scan_results
 from scanner_worker.guardrails import (
+    AdaptiveWafRateLimiter,
     HostResolverProtocol,
     InvalidHostnameError,
     SSRFBlockedError,
+    WafThrottlingAbortError,
     is_dev_mock_host,
     normalize_and_validate_hostname,
     redact_text,
@@ -63,8 +67,10 @@ from scanner_worker.maintenance import (
 from scanner_worker.metrics import WorkerMetricsRecorder
 from scanner_worker.plugins import (
     ApiSecurityPlugin,
-    DnsHygienePlugin,
+    EmailSecurityPlugin,
     PassiveHttpHygienePlugin,
+    SubfinderPlugin,
+    TechFingerprintPlugin,
 )
 from scanner_worker.reporting import (
     BuiltReportResult,
@@ -81,13 +87,71 @@ from scanner_worker.scorer import compute_score_and_summary
 logger = get_logger(__name__)
 
 
+_PHASE_ORDER: tuple[ExecutionPhase, ...] = ("recon", "probe", "scan")
+
+
 def build_default_plugins() -> tuple[BaseScannerPlugin, ...]:
-    """Return the default curated set of non-destructive scanner plugins."""
+    """Return the default curated, non-overlapping 3-phase scanner plugin pipeline."""
     return (
+        SubfinderPlugin(),
+        EmailSecurityPlugin(),
+        TechFingerprintPlugin(emit_version_disclosure=False),
         PassiveHttpHygienePlugin(),
-        DnsHygienePlugin(),
         ApiSecurityPlugin(),
     )
+
+
+def _merge_discovered_assets(
+    assets: Sequence[DiscoveredAsset],
+    *,
+    discovered_hosts: Sequence[str],
+    root_hostname: str,
+    tech_stack_map: Mapping[str, Sequence[str]],
+) -> list[DiscoveredAsset]:
+    """Merge duplicate (asset_type, value) assets and attach fingerprinted tech_stack tags."""
+    merged: dict[tuple[str, str], DiscoveredAsset] = {}
+    root_norm = root_hostname.strip().lower()
+
+    for asset in assets:
+        key = (asset.asset_type, asset.value.lower())
+        parsed_host = (urlsplit(asset.value).hostname or asset.value).strip().lower()
+        extra_tags = tech_stack_map.get(parsed_host) or tech_stack_map.get(root_norm) or ()
+
+        if key not in merged:
+            combined_tags = tuple(
+                sorted({t for t in (*asset.tech_stack, *extra_tags) if t})[:10]
+            )
+            merged[key] = asset.model_copy(update={"tech_stack": combined_tags})
+        else:
+            prev = merged[key]
+            combined_ips = tuple(sorted({*prev.ip_addresses, *asset.ip_addresses}))
+            combined_ports = tuple(sorted({*prev.ports, *asset.ports}))
+            combined_tags = tuple(
+                sorted({t for t in (*prev.tech_stack, *asset.tech_stack, *extra_tags) if t})[:10]
+            )
+            merged[key] = prev.model_copy(
+                update={
+                    "ip_addresses": combined_ips,
+                    "ports": combined_ports,
+                    "tech_stack": combined_tags,
+                }
+            )
+
+    # Ensure every non-root host discovered in Phase 1 recon is persisted as a subdomain asset.
+    for host in discovered_hosts:
+        clean_host = host.strip().lower()
+        if not clean_host or clean_host == root_norm:
+            continue
+        sub_key = ("subdomain", clean_host)
+        if sub_key not in merged:
+            sub_tags = tuple(sorted({t for t in tech_stack_map.get(clean_host, ()) if t})[:10])
+            merged[sub_key] = DiscoveredAsset(
+                asset_type="subdomain",
+                value=clean_host,
+                tech_stack=sub_tags,
+            )
+
+    return list(merged.values())
 
 
 def _normalize_report_language(raw: object) -> ReportLanguage:
@@ -166,6 +230,26 @@ async def _execute_plugin_isolated(
     started = time.perf_counter()
     try:
         result = await asyncio.wait_for(plugin.run(ctx), timeout=plugin.timeout_seconds)
+    except WafThrottlingAbortError as exc:
+        duration_ms = max(0, int((time.perf_counter() - started) * 1000))
+        logger.warning(
+            "plugin_waf_throttled_aborted",
+            plugin_id=plugin.plugin_id,
+            host=exc.host,
+            current_rps=exc.current_rps,
+            consecutive_429=exc.consecutive_429,
+            duration_ms=duration_ms,
+        )
+        if metrics is not None:
+            await metrics.record_plugin_execution(plugin.plugin_id, "throttled")
+        return PluginResult(
+            plugin_id=plugin.plugin_id,
+            assets=(),
+            findings=(),
+            duration_ms=duration_ms,
+            error=redact_text(exc.message, max_length=300),
+            status="throttled_aborted",
+        )
     except TimeoutError:
         duration_ms = max(0, int((time.perf_counter() - started) * 1000))
         logger.warning("plugin_timeout", plugin_id=plugin.plugin_id, duration_ms=duration_ms)
@@ -177,6 +261,7 @@ async def _execute_plugin_isolated(
             findings=(),
             duration_ms=duration_ms,
             error=f"Plugin '{plugin.plugin_id}' timed out after {plugin.timeout_seconds:.1f}s.",
+            status="timeout",
         )
     except Exception as exc:
         duration_ms = max(0, int((time.perf_counter() - started) * 1000))
@@ -194,10 +279,20 @@ async def _execute_plugin_isolated(
             findings=(),
             duration_ms=duration_ms,
             error=redact_text(f"{type(exc).__name__}: {exc}", max_length=300),
+            status="error",
         )
     if metrics is not None:
         outcome: Literal["ok", "error"] = "ok" if result.error is None else "error"
         await metrics.record_plugin_execution(plugin.plugin_id, outcome)
+    if result.error is not None and result.status == "ok":
+        return PluginResult(
+            plugin_id=result.plugin_id,
+            assets=result.assets,
+            findings=result.findings,
+            duration_ms=result.duration_ms,
+            error=result.error,
+            status="error",
+        )
     return result
 
 
@@ -211,11 +306,14 @@ async def _run_ai_triage_for_scan(
     hostname: str,
     incoming_findings: Sequence[UnifiedFinding],
     discovered_assets: Sequence[DiscoveredAsset],
+    tech_stack_map: Mapping[str, Sequence[str]] | None = None,
     max_concurrency: int,
 ) -> int:
     """Triage new/untriaged open findings with bounded concurrency (never fails job)."""
     incoming_by_fp = {finding.fingerprint(): finding for finding in incoming_findings}
     tech_by_asset = {asset.value.lower(): asset.tech_stack for asset in discovered_assets}
+    stack_map = tech_stack_map if tech_stack_map is not None else {}
+    root_norm = hostname.strip().lower()
 
     async with session_factory() as session:
         raw_lang = await session.scalar(
@@ -261,7 +359,16 @@ async def _run_ai_triage_for_scan(
         asset_value = matched.asset_value if matched is not None else hostname
         location = matched.location if matched is not None else hostname
         check_id = matched.check_id if matched is not None else str(row.plugin_id)
-        tech_stack = tech_by_asset.get(asset_value.lower(), ())
+        asset_host = (urlsplit(asset_value).hostname or asset_value).strip().lower()
+        merged_tech_tags = tuple(
+            sorted(
+                {
+                    *tech_by_asset.get(asset_value.lower(), ()),
+                    *stack_map.get(asset_host, ()),
+                    *stack_map.get(root_norm, ()),
+                }
+            )[:10]
+        )
         evidence = row.evidence if isinstance(row.evidence, dict) else {}
 
         triage_input = AITriageInput(
@@ -274,7 +381,7 @@ async def _run_ai_triage_for_scan(
             cve_ids=(),
             cwe_id=str(row.cwe_id) if row.cwe_id is not None else None,
             owasp_category=str(row.owasp_category) if row.owasp_category is not None else None,
-            tech_stack=tech_stack,
+            tech_stack=merged_tech_tags,
             evidence=evidence,
             report_language=report_language,
         )
@@ -621,6 +728,13 @@ async def run_scan_job(
                 time.perf_counter() - verify_started,
             )
 
+            raw_max_subdomains = await session.scalar(
+                select(organizations_table.c.max_subdomains_per_domain).where(
+                    organizations_table.c.id == org_uuid,
+                )
+            )
+            max_hosts = max(1, int(raw_max_subdomains or 15))
+
             # 4. Transition to running, increment attempt_count, and stamp initial heartbeat
             await session.execute(
                 update(scan_jobs_table)
@@ -638,8 +752,7 @@ async def run_scan_job(
             await session.commit()
             await metrics.record_heartbeat(scan_job_id)
 
-        # 5. Execute plugins outside DB transaction with per-plugin timeout & isolation
-        scan_started = time.perf_counter()
+        # 5. Execute plugins outside DB transaction ordered by phase (recon -> probe -> scan)
         is_mock = is_dev_mock_host(
             hostname,
             allow_mock_hosts=settings.mock_target_hosts,
@@ -647,6 +760,10 @@ async def run_scan_job(
         )
         scheme: Literal["https", "http"] = "http" if is_mock else "https"
         port = settings.mock_target_port if is_mock else 443
+
+        rate_limiter: AdaptiveWafRateLimiter = ctx.get("rate_limiter") or AdaptiveWafRateLimiter(
+            host=hostname,
+        )
 
         plugin_ctx = PluginContext(
             scan_job_id=job_uuid,
@@ -658,29 +775,52 @@ async def run_scan_job(
             port=port,
             allow_mock_hosts=settings.mock_target_hosts,
             env=settings.env,
+            max_hosts=max_hosts,
+            discovered_hosts=[hostname],
+            tech_stack_map={},
+            rate_limiter=rate_limiter,
         )
 
-        results = list(
-            await asyncio.gather(
-                *(
-                    _execute_plugin_isolated(plugin, plugin_ctx, metrics=metrics)
-                    for plugin in plugins
-                ),
+        results: list[PluginResult] = []
+        plugin_statuses: dict[str, str] = {}
+        for phase in _PHASE_ORDER:
+            phase_plugins = [
+                plugin for plugin in plugins if getattr(plugin, "execution_phase", "scan") == phase
+            ]
+            if not phase_plugins:
+                continue
+            phase_started = time.perf_counter()
+            phase_results = list(
+                await asyncio.gather(
+                    *(
+                        _execute_plugin_isolated(plugin, plugin_ctx, metrics=metrics)
+                        for plugin in phase_plugins
+                    ),
+                )
             )
-        )
-        await metrics.record_phase_duration("scan", time.perf_counter() - scan_started)
+            await metrics.record_phase_duration(phase, time.perf_counter() - phase_started)
+            for plugin, res in zip(phase_plugins, phase_results, strict=True):
+                results.append(res)
+                plugin_statuses[plugin.name] = res.status
 
         succeeded_count = sum(1 for res in results if res.error is None)
         is_complete_scan = len(results) > 0 and succeeded_count == len(results)
 
-        all_assets: list[DiscoveredAsset] = []
+        raw_assets: list[DiscoveredAsset] = []
         all_findings: list[UnifiedFinding] = []
         plugin_errors: list[str] = []
         for res in results:
-            all_assets.extend(res.assets)
+            raw_assets.extend(res.assets)
             all_findings.extend(res.findings)
             if res.error is not None:
                 plugin_errors.append(f"{res.plugin_id}: {res.error}")
+
+        all_assets = _merge_discovered_assets(
+            raw_assets,
+            discovered_hosts=plugin_ctx.discovered_hosts,
+            root_hostname=hostname,
+            tech_stack_map=plugin_ctx.tech_stack_map,
+        )
 
         # 6. Refresh heartbeat, persist diffs, and commit discovered assets + findings
         await _touch_heartbeat(
@@ -722,6 +862,7 @@ async def run_scan_job(
                 hostname=hostname,
                 incoming_findings=all_findings,
                 discovered_assets=all_assets,
+                tech_stack_map=plugin_ctx.tech_stack_map,
                 max_concurrency=settings.ai_max_concurrency,
             )
         except Exception as exc:
@@ -869,6 +1010,7 @@ async def run_scan_job(
             "triaged_count": triaged_count,
             "report_storage_key": report_storage_key,
             "notification_stats": notification_stats,
+            "plugin_statuses": plugin_statuses,
         }
     finally:
         await metrics.clear_heartbeat(scan_job_id)

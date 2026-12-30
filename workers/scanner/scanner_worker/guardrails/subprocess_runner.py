@@ -175,3 +175,6 @@ async def run_safe_subprocess(
         stderr=bytes(stderr_buf),
         duration_ms=duration_ms,
     )
+
+
+run_bounded_subprocess = run_safe_subprocess

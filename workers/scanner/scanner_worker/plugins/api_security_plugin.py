@@ -175,8 +175,10 @@ class ApiSecurityPlugin(BaseScannerPlugin):
         ctx: PluginContext,
         extra_headers: Mapping[str, str] | None = None,
     ) -> ApiProbeResponse | None:
+        if ctx.rate_limiter is not None:
+            await ctx.rate_limiter.acquire()
         try:
-            return await self._client.get(
+            resp = await self._client.get(
                 url=url,
                 hostname=ctx.hostname,
                 ip_address=ctx.resolved_ips[0],
@@ -185,6 +187,13 @@ class ApiSecurityPlugin(BaseScannerPlugin):
             )
         except (httpx.HTTPError, OSError, TimeoutError):
             return None
+        if ctx.rate_limiter is not None:
+            retry_vals = _header_values(resp.headers, "Retry-After")
+            ctx.rate_limiter.record_response(
+                resp.status_code,
+                retry_vals[0] if retry_vals else None,
+            )
+        return resp
 
     async def run(self, ctx: PluginContext) -> PluginResult:
         started = time.perf_counter()

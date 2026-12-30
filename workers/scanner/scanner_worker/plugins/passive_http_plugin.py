@@ -200,12 +200,20 @@ class PassiveHttpHygienePlugin(BaseScannerPlugin):
         current_ip = ctx.resolved_ips[0]
 
         for hop in range(_MAX_REDIRECTS + 1):
+            if ctx.rate_limiter is not None:
+                await ctx.rate_limiter.acquire()
             resp = await self._fetcher.fetch(
                 url=current_url,
                 hostname=current_host,
                 ip_address=current_ip,
                 timeout_seconds=min(ctx.timeout_seconds, 10.0),
             )
+            if ctx.rate_limiter is not None:
+                retry_vals = _header_values(resp.headers, "Retry-After")
+                ctx.rate_limiter.record_response(
+                    resp.status_code,
+                    retry_vals[0] if retry_vals else None,
+                )
             if resp.status_code not in _REDIRECT_STATUSES or hop == _MAX_REDIRECTS:
                 return resp
             locations = _header_values(resp.headers, "Location")

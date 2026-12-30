@@ -2,17 +2,22 @@
 
 import hashlib
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from scanner_worker.urlnorm import normalize_url
 
+if TYPE_CHECKING:
+    from scanner_worker.guardrails.rate_limiter import AdaptiveWafRateLimiter
+
 Severity = Literal["critical", "high", "medium", "low", "info"]
 AssetType = Literal["subdomain", "http_service", "api_endpoint", "ip_address"]
+ExecutionPhase = Literal["recon", "probe", "scan"]
+PluginStatus = Literal["ok", "error", "timeout", "throttled_aborted", "skipped"]
 
 
 class DiscoveredAsset(BaseModel):
@@ -45,6 +50,11 @@ class UnifiedFinding(BaseModel):
     remediation_summary: str = Field(..., min_length=1)
 
     @property
+    def rule_id(self) -> str:
+        """Canonical rule/check identifier alias."""
+        return self.check_id
+
+    @property
     def normalized_target(self) -> str:
         """Canonical normalized location URL (§5.4)."""
         return normalize_url(self.location)
@@ -60,7 +70,7 @@ class UnifiedFinding(BaseModel):
 
 @dataclass(frozen=True)
 class PluginContext:
-    """Execution context supplied to each scanner plugin."""
+    """Execution context supplied to each scanner plugin across recon -> probe -> scan phases."""
 
     scan_job_id: UUID
     organization_id: UUID
@@ -72,6 +82,10 @@ class PluginContext:
     timeout_seconds: float = 20.0
     allow_mock_hosts: frozenset[str] = frozenset()
     env: str = "production"
+    max_hosts: int = 15
+    discovered_hosts: list[str] = field(default_factory=list)
+    tech_stack_map: dict[str, list[str]] = field(default_factory=dict)
+    rate_limiter: "AdaptiveWafRateLimiter | None" = None
 
 
 @dataclass(frozen=True)
@@ -83,15 +97,27 @@ class PluginResult:
     findings: tuple[UnifiedFinding, ...]
     duration_ms: int
     error: str | None = None
+    status: PluginStatus = "ok"
 
 
 class BaseScannerPlugin(ABC):
     """Abstract base class decoupling core orchestration from concrete scanner checks."""
 
     plugin_id: str
+    version: str = "1.0.0"
+    execution_phase: ExecutionPhase = "scan"
     timeout_seconds: float = 20.0
+
+    @property
+    def name(self) -> str:
+        """Canonical plugin name alias matching plugin_id."""
+        return self.plugin_id
 
     @abstractmethod
     async def run(self, ctx: PluginContext) -> PluginResult:
         """Execute non-destructive checks and return discovered assets and UnifiedFindings."""
         raise NotImplementedError
+
+    async def execute(self, ctx: PluginContext) -> PluginResult:
+        """Alias for run(ctx)."""
+        return await self.run(ctx)

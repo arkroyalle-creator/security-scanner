@@ -20,7 +20,7 @@ ScanPhase = Literal[
     "ai_triage",
     "pdf_render",
 ]
-PluginOutcome = Literal["ok", "error", "timeout", "skipped"]
+PluginOutcome = Literal["ok", "error", "timeout", "throttled", "skipped"]
 TriageMetricSource = Literal[
     "ollama",
     "gemini",
@@ -47,7 +47,7 @@ _ALLOWED_PHASES = frozenset({
     "ai_triage",
     "pdf_render",
 })
-_ALLOWED_OUTCOMES = frozenset({"ok", "error", "timeout", "skipped"})
+_ALLOWED_OUTCOMES = frozenset({"ok", "error", "timeout", "throttled", "skipped"})
 _ALLOWED_TRIAGE_SOURCES = frozenset({
     "ollama",
     "gemini",
