@@ -18,6 +18,13 @@ from scanner_worker.guardrails.core import (
     shannon_entropy,
     validate_ip,
 )
+from scanner_worker.guardrails.http_verify import (
+    WELL_KNOWN_MAX_BYTES,
+    WELL_KNOWN_PATH,
+    AsyncWellKnownReverifier,
+    HttpxWellKnownReverifier,
+    WellKnownVerifyResult,
+)
 from scanner_worker.guardrails.rate_limiter import (
     DEFAULT_CONSECUTIVE_429_THRESHOLD,
     DEFAULT_MAX_RETRY_AFTER_SECONDS,
@@ -40,9 +47,13 @@ __all__ = [
     "DEFAULT_MAX_RESPONSE_BYTES",
     "DEFAULT_MAX_RETRY_AFTER_SECONDS",
     "DEFAULT_RPS_STEPS",
+    "WELL_KNOWN_MAX_BYTES",
+    "WELL_KNOWN_PATH",
     "AdaptiveWafRateLimiter",
     "AsyncHostResolver",
+    "AsyncWellKnownReverifier",
     "HostResolverProtocol",
+    "HttpxWellKnownReverifier",
     "InvalidHostnameError",
     "InvalidSubprocessArgError",
     "SSRFBlockedError",
@@ -50,6 +61,7 @@ __all__ = [
     "SubprocessResult",
     "SubprocessTimeoutError",
     "WafThrottlingAbortError",
+    "WellKnownVerifyResult",
     "is_dev_mock_host",
     "normalize_and_validate_hostname",
     "read_capped_stream",

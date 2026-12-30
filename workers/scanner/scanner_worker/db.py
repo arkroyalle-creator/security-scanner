@@ -56,6 +56,8 @@ domains_table = Table(
     Column("id", PG_UUID(as_uuid=True), primary_key=True),
     Column("organization_id", PG_UUID(as_uuid=True), nullable=False),
     Column("hostname", Text, nullable=False),
+    Column("verification_token", Text, nullable=False),
+    Column("verification_method", Text, nullable=False),
     Column("is_verified", Boolean, nullable=False),
     Column("verified_at", DateTime(timezone=True), nullable=True),
     Column("verification_expires_at", DateTime(timezone=True), nullable=True),

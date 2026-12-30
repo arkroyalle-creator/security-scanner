@@ -8,7 +8,9 @@ import type {
   DomainCreateResponse,
   DomainFindingsListResponse,
   DomainListResponse,
+  DomainRecord,
   DomainTrendsResponse,
+  DomainUpdateRequest,
   DomainVerifyResponse,
   FindingDetailResponse,
   FindingExportFormat,
@@ -30,6 +32,7 @@ import type {
   ScanListResponse,
   ScanReportMeta,
   TriageableFindingStatus,
+  VerificationMethod,
   WebhookDeliveryListResponse,
   WorkspaceCredentials,
 } from "./types";
@@ -211,13 +214,34 @@ export async function registerDomain(
   creds: WorkspaceCredentials,
   hostname: string,
   scanCadence: ScanCadence = "weekly",
+  verificationMethod: VerificationMethod = "dns_txt",
 ): Promise<DomainCreateResponse> {
   const orgId = encodeURIComponent(creds.organizationId.trim());
   return requestJson<DomainCreateResponse>(`/api/v1/orgs/${orgId}/domains`, {
     method: "POST",
     creds,
-    body: { hostname, scan_cadence: scanCadence },
+    body: {
+      hostname,
+      scan_cadence: scanCadence,
+      verification_method: verificationMethod,
+    },
   });
+}
+
+export async function updateDomain(
+  creds: WorkspaceCredentials,
+  domainId: string,
+  payload: DomainUpdateRequest,
+): Promise<DomainRecord> {
+  const orgId = encodeURIComponent(creds.organizationId.trim());
+  return requestJson<DomainRecord>(
+    `/api/v1/orgs/${orgId}/domains/${encodeURIComponent(domainId)}`,
+    {
+      method: "PATCH",
+      creds,
+      body: payload,
+    },
+  );
 }
 
 export async function verifyDomain(

@@ -42,29 +42,43 @@ export interface PublicInstantCheckResponse {
 }
 
 export type ScanCadence = "manual" | "weekly" | "daily";
+export type VerificationMethod = "dns_txt" | "http_well_known";
 
-export interface VerificationInstructions {
-  method: "dns_txt";
-  record_type: "TXT";
-  host: string;
-  value: string;
-}
+export type VerificationInstructions =
+  | {
+      method: "dns_txt";
+      record_type: "TXT";
+      host: string;
+      value: string;
+    }
+  | {
+      method: "http_well_known";
+      url: string;
+      value: string;
+    };
 
 export interface DomainRecord {
   id: string;
   organization_id: string;
   hostname: string;
   verification_token: string;
-  verification_method: string;
+  verification_method: VerificationMethod | string;
   is_verified: boolean;
   verified_at: string | null;
   verification_expires_at: string | null;
-  scan_cadence: string;
+  verification_days_remaining: number | null;
+  scan_cadence: ScanCadence | string;
   preferred_scan_hour_utc: number;
   next_scan_at: string | null;
   last_security_score: number | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface DomainUpdateRequest {
+  scan_cadence?: ScanCadence;
+  preferred_scan_hour_utc?: number;
+  verification_method?: VerificationMethod;
 }
 
 export interface DomainCreateResponse extends DomainRecord {
@@ -80,7 +94,7 @@ export interface DomainListResponse {
 export interface DomainVerifyResponse {
   domain: DomainRecord;
   verified: boolean;
-  method: "dns_txt";
+  method: VerificationMethod | string;
   checked_at: string;
   resolved_ips: string[];
 }

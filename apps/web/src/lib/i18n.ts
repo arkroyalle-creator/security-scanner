@@ -256,6 +256,43 @@ export interface Dictionary {
       viewer: string;
     };
   };
+  domains: {
+    title: string;
+    subtitle: string;
+    refresh: string;
+    hostnamePlaceholder: string;
+    methodLabel: string;
+    methodDnsTxt: string;
+    methodWellKnown: string;
+    cadenceManual: string;
+    cadenceWeekly: string;
+    cadenceDaily: string;
+    addDomain: string;
+    emptyTitle: string;
+    emptySubtitle: string;
+    verifyDns: string;
+    verifyWellKnown: string;
+    reVerify: string;
+    runScan: string;
+    runScanUnverifiedTip: string;
+    dnsInstructionLabel: string;
+    wellKnownInstructionLabel: string;
+    wellKnownUrlLabel: string;
+    copyToken: string;
+    copied: string;
+    expiresLabel: string;
+    expiresInPrefix: string;
+    daysSuffix: string;
+    verificationExpired: string;
+    notVerified: string;
+    nextScanLabel: string;
+    scheduleLabel: string;
+    utcHourLabel: string;
+    saveSchedule: string;
+    savingSchedule: string;
+    scheduleSaved: string;
+    scoreLabel: string;
+  };
 }
 
 export const DICTIONARIES: Record<Locale, Dictionary> = {
@@ -538,6 +575,45 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
         viewer: "Viewer",
       },
     },
+    domains: {
+      title: "Register Target Domain",
+      subtitle:
+        "Prove cryptographic ownership via DNS TXT or HTTP /.well-known before active scanning (INV-01).",
+      refresh: "Refresh",
+      hostnamePlaceholder: "app.yourdomain.com",
+      methodLabel: "Verification Method",
+      methodDnsTxt: "DNS TXT Record",
+      methodWellKnown: "HTTP /.well-known",
+      cadenceManual: "Manual Only",
+      cadenceWeekly: "Weekly Cadence",
+      cadenceDaily: "Daily Cadence",
+      addDomain: "Add Domain",
+      emptyTitle: "No domains registered in this organization yet.",
+      emptySubtitle:
+        "Register a domain above to generate its cryptographic ownership token.",
+      verifyDns: "Verify DNS",
+      verifyWellKnown: "Verify /.well-known",
+      reVerify: "Re-Verify",
+      runScan: "Run Scan",
+      runScanUnverifiedTip: "Prove domain ownership first (INV-01)",
+      dnsInstructionLabel: "DNS TXT Record",
+      wellKnownInstructionLabel: "Host this exact token as plain text at",
+      wellKnownUrlLabel: "Verification File URL",
+      copyToken: "Copy Token",
+      copied: "Copied",
+      expiresLabel: "Expires",
+      expiresInPrefix: "Expires in",
+      daysSuffix: "d",
+      verificationExpired: "Verification Expired",
+      notVerified: "Not verified yet",
+      nextScanLabel: "Next Scan",
+      scheduleLabel: "Schedule & Cadence",
+      utcHourLabel: "UTC Hour",
+      saveSchedule: "Save Schedule",
+      savingSchedule: "Saving...",
+      scheduleSaved: "Saved",
+      scoreLabel: "Score",
+    },
   },
   ckb: {
     dir: "rtl",
@@ -817,6 +893,45 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
         member: "ئەندام",
         viewer: "بینەر",
       },
+    },
+    domains: {
+      title: "تۆمارکردنی دۆمەینی مەبەست",
+      subtitle:
+        "پێش پشکنینی چالاک خاوەندارێتی دۆمەین بە DNS TXT یان HTTP /.well-known پشتڕاست بکەرەوە (INV-01).",
+      refresh: "نوێکردنەوە",
+      hostnamePlaceholder: "app.yourdomain.com",
+      methodLabel: "شێوازی پشتڕاستکردنەوە",
+      methodDnsTxt: "تۆماری DNS TXT",
+      methodWellKnown: "پەڕگەی HTTP /.well-known",
+      cadenceManual: "تەنها دەستی",
+      cadenceWeekly: "هەفتانە",
+      cadenceDaily: "ڕۆژانە",
+      addDomain: "زیادکردنی دۆمەین",
+      emptyTitle: "هێشتا هیچ دۆمەینێک لەم ڕێکخراوەدا تۆمار نەکراوە.",
+      emptySubtitle:
+        "لە سەرەوە دۆمەینێک تۆمار بکە بۆ دروستکردنی تۆکنی پشتڕاستکردنەوەی خاوەندارێتی.",
+      verifyDns: "پشتڕاستکردنەوەی DNS",
+      verifyWellKnown: "پشتڕاستکردنەوەی /.well-known",
+      reVerify: "دووبارە پشتڕاستکردنەوە",
+      runScan: "دەستپێکردنی پشکنین",
+      runScanUnverifiedTip: "سەرەتا خاوەندارێتی دۆمەین پشتڕاست بکەرەوە (INV-01)",
+      dnsInstructionLabel: "تۆماری DNS TXT",
+      wellKnownInstructionLabel: "ئەم تۆکنە وەک دەقی سادە لەم ناونیشانەدا دابنێ",
+      wellKnownUrlLabel: "ناونیشانی پەڕگەی پشتڕاستکردنەوە",
+      copyToken: "کۆپیکردنی تۆکن",
+      copied: "کۆپیکرا",
+      expiresLabel: "بەسەردەچێت لە",
+      expiresInPrefix: "بەسەردەچێت لە ماوەی",
+      daysSuffix: " ڕۆژ",
+      verificationExpired: "پشتڕاستکردنەوە بەسەرچووە",
+      notVerified: "هێشتا پشتڕاست نەکراوەتەوە",
+      nextScanLabel: "پشکنینی داهاتوو",
+      scheduleLabel: "خشتە و کاتی پشکنین",
+      utcHourLabel: "کاتژمێری UTC",
+      saveSchedule: "پاشەکەوتکردن",
+      savingSchedule: "پاشەکەوت دەکرێت...",
+      scheduleSaved: "پاشەکەوتکرا",
+      scoreLabel: "نمرە",
     },
   },
 };

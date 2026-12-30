@@ -47,7 +47,9 @@ from scanner_worker.db import (
 from scanner_worker.diff_engine import persist_scan_results
 from scanner_worker.guardrails import (
     AdaptiveWafRateLimiter,
+    AsyncWellKnownReverifier,
     HostResolverProtocol,
+    HttpxWellKnownReverifier,
     InvalidHostnameError,
     SSRFBlockedError,
     WafThrottlingAbortError,
@@ -665,6 +667,8 @@ async def run_scan_job(
                     select(
                         domains_table.c.id,
                         domains_table.c.hostname,
+                        domains_table.c.verification_token,
+                        domains_table.c.verification_method,
                         domains_table.c.is_verified,
                         domains_table.c.verification_expires_at,
                     ).where(
@@ -686,20 +690,31 @@ async def run_scan_job(
             # 2. INV-01 Defense-in-Depth: re-check live verification flag & expiry
             now_utc = datetime.now(UTC)
             expires_at: datetime | None = domain_row.verification_expires_at
-            is_expired = expires_at is not None and expires_at <= now_utc
-            if not bool(domain_row.is_verified) or is_expired:
+            if not bool(domain_row.is_verified):
                 await _fail_scan_job(
                     session,
                     organization_id=org_uuid,
                     scan_job_id=job_uuid,
                     error_code="DOMAIN_NOT_VERIFIED",
-                    error_message="Domain ownership verification is missing or expired.",
+                    error_message="Domain ownership verification is missing.",
                 )
                 return {"status": "failed", "error_code": "DOMAIN_NOT_VERIFIED"}
 
-            # 3. Validate hostname + SSRF check
+            if expires_at is not None and expires_at <= now_utc:
+                await _fail_scan_job(
+                    session,
+                    organization_id=org_uuid,
+                    scan_job_id=job_uuid,
+                    error_code="DOMAIN_VERIFICATION_EXPIRED",
+                    error_message="Domain ownership verification has expired (90-day window).",
+                )
+                return {"status": "failed", "error_code": "DOMAIN_VERIFICATION_EXPIRED"}
+
+            # 3. Validate hostname + SSRF check + live /.well-known re-verification parity
             verify_started = time.perf_counter()
             raw_hostname = str(domain_row.hostname)
+            verification_method = str(domain_row.verification_method or "dns_txt")
+            verification_token = str(domain_row.verification_token)
             try:
                 hostname = normalize_and_validate_hostname(
                     raw_hostname,
@@ -725,6 +740,54 @@ async def run_scan_job(
                     error_message=str(exc),
                 )
                 return {"status": "failed", "error_code": "SSRF_BLOCKED"}
+
+            if verification_method == "http_well_known":
+                well_known_reverifier: AsyncWellKnownReverifier = (
+                    ctx.get("well_known_reverifier")
+                    or HttpxWellKnownReverifier(
+                        host_resolver=host_resolver,
+                        allow_mock_hosts=settings.mock_target_hosts,
+                        env=settings.env,
+                    )
+                )
+                try:
+                    wk_res = await well_known_reverifier.verify_token(
+                        hostname,
+                        verification_token,
+                        resolved_ips=resolved_ips,
+                    )
+                except SSRFBlockedError as exc:
+                    await metrics.record_phase_duration(
+                        "verifying_dns",
+                        time.perf_counter() - verify_started,
+                    )
+                    await _fail_scan_job(
+                        session,
+                        organization_id=org_uuid,
+                        scan_job_id=job_uuid,
+                        error_code="SSRF_BLOCKED",
+                        error_message=str(exc),
+                    )
+                    return {"status": "failed", "error_code": "SSRF_BLOCKED"}
+
+                if not wk_res.verified:
+                    await metrics.record_phase_duration(
+                        "verifying_dns",
+                        time.perf_counter() - verify_started,
+                    )
+                    reason = wk_res.reason or "token_mismatch"
+                    await _fail_scan_job(
+                        session,
+                        organization_id=org_uuid,
+                        scan_job_id=job_uuid,
+                        error_code="WELL_KNOWN_VERIFICATION_FAILED",
+                        error_message=(
+                            f"Live /.well-known ownership re-verification failed for "
+                            f"'{hostname}' ({reason})."
+                        ),
+                    )
+                    return {"status": "failed", "error_code": "WELL_KNOWN_VERIFICATION_FAILED"}
+
             await metrics.record_phase_duration(
                 "verifying_dns",
                 time.perf_counter() - verify_started,

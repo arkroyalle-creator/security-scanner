@@ -8,6 +8,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Any
 
+from fastapi import Request
 from redis.exceptions import RedisError
 
 from app.core.logging import get_logger
@@ -162,6 +163,11 @@ async def _safe_active_heartbeats(redis_client: Any, *, window_seconds: int = 30
         return 0
 
 
+async def read_queue_depth(redis_client: Any, redis_key: str) -> int:
+    """Read live queue depth supporting both ARQ sorted sets (ZCARD) and lists (LLEN)."""
+    return await _safe_queue_depth(redis_client, redis_key)
+
+
 class PrometheusMetricsRegistry:
     """In-process HTTP metrics collector + live Redis bridge to worker SLO counters."""
 
@@ -169,6 +175,16 @@ class PrometheusMetricsRegistry:
         self._lock = threading.Lock()
         self._http_requests: dict[tuple[str, str, str], int] = defaultdict(int)
         self._http_durations: dict[tuple[str, str], _HistogramState] = defaultdict(_HistogramState)
+        self._circuit_breaker_trips: dict[str, int] = {"fast": 0, "deep": 0}
+
+    def record_circuit_breaker_trip(self, queue_name: str) -> None:
+        """Increment bounded-cardinality circuit breaker trip counter for fast or deep queue."""
+        clean_label = queue_name.removeprefix("queue:").strip().lower()
+        queue_label = "deep" if clean_label == "deep" else "fast"
+        with self._lock:
+            self._circuit_breaker_trips[queue_label] = (
+                self._circuit_breaker_trips.get(queue_label, 0) + 1
+            )
 
     def observe_http_request(
         self,
@@ -206,6 +222,7 @@ class PrometheusMetricsRegistry:
                 )
                 for k, v in self._http_durations.items()
             )
+            cb_snapshot = dict(self._circuit_breaker_trips)
 
         lines: list[str] = []
 
@@ -344,9 +361,29 @@ class PrometheusMetricsRegistry:
         lines.append(f'secscan_queue_depth{{queue="deep"}} {deep_depth}')
 
         lines.append(
+            "# HELP secscan_circuit_breaker_trips_total Queue-flood circuit breaker trips (§7.3)."
+        )
+        lines.append("# TYPE secscan_circuit_breaker_trips_total counter")
+        lines.append(
+            f'secscan_circuit_breaker_trips_total{{queue="fast"}} {cb_snapshot.get("fast", 0)}'
+        )
+        lines.append(
+            f'secscan_circuit_breaker_trips_total{{queue="deep"}} {cb_snapshot.get("deep", 0)}'
+        )
+
+        lines.append(
             "# HELP secscan_worker_active_heartbeats Count of fresh scanner worker job heartbeats."
         )
         lines.append("# TYPE secscan_worker_active_heartbeats gauge")
         lines.append(f"secscan_worker_active_heartbeats {active_heartbeats}")
 
         return "\n".join(lines) + "\n"
+
+
+def get_metrics_registry(request: Request) -> PrometheusMetricsRegistry:
+    """FastAPI dependency returning the app-scoped PrometheusMetricsRegistry."""
+    registry = getattr(request.app.state, "metrics", None)
+    if not isinstance(registry, PrometheusMetricsRegistry):
+        registry = PrometheusMetricsRegistry()
+        request.app.state.metrics = registry
+    return registry

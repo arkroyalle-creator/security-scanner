@@ -2,16 +2,20 @@
 
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Annotated
+from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import AuthContext
+from app.core.circuit_breaker import assert_queue_capacity
+from app.core.config import Settings, get_app_settings
 from app.core.logging import get_logger
+from app.core.metrics import PrometheusMetricsRegistry, get_metrics_registry
 from app.core.queue import ScanQueueProtocol, get_scan_queue
 from app.core.rate_limit import ServiceUnavailableError
+from app.core.redis import AsyncRedisClient, get_redis
 from app.db.repositories import audit_repo, domain_repo, org_repo, scan_repo
 from app.db.session import get_db
 from app.models.finding import Finding
@@ -46,9 +50,20 @@ _DEFAULT_LIMITS = PLAN_SCAN_LIMITS["free"]
 class ScanService:
     """Orchestrates scan job triggering, quota checks, cancellation, and findings queries."""
 
-    def __init__(self, session: AsyncSession, queue: ScanQueueProtocol) -> None:
+    def __init__(
+        self,
+        session: AsyncSession,
+        queue: ScanQueueProtocol,
+        *,
+        redis_client: Any = None,
+        settings: Settings | None = None,
+        metrics: PrometheusMetricsRegistry | None = None,
+    ) -> None:
         self._session = session
         self._queue = queue
+        self._redis = redis_client
+        self._settings = settings
+        self._metrics = metrics
 
     async def trigger_scan(
         self,
@@ -58,7 +73,16 @@ class ScanService:
         trigger_type: str = "manual",
         ip_address: str | None = None,
     ) -> ScanJob:
-        """Validate INV-01 + plan quotas, persist queued scan + audit log, and enqueue to ARQ."""
+        """Validate circuit breaker, INV-01 & plan quotas, persist scan + audit, and enqueue."""
+        if self._redis is not None and self._settings is not None:
+            await assert_queue_capacity(
+                self._redis,
+                queue_name="deep",
+                max_depth=self._settings.max_queue_depth,
+                retry_after_seconds=self._settings.circuit_breaker_retry_after_seconds,
+                metrics=self._metrics,
+            )
+
         org = await org_repo.get_organization_for_update(self._session, auth.organization_id)
         if org is None:
             raise DomainNotFoundError("Organization not found.")
@@ -225,6 +249,15 @@ class ScanService:
 def get_scan_service(
     session: Annotated[AsyncSession, Depends(get_db)],
     queue: Annotated[ScanQueueProtocol, Depends(get_scan_queue)],
+    redis_client: Annotated[AsyncRedisClient, Depends(get_redis)],
+    settings: Annotated[Settings, Depends(get_app_settings)],
+    metrics: Annotated[PrometheusMetricsRegistry, Depends(get_metrics_registry)],
 ) -> ScanService:
     """FastAPI dependency assembling ScanService (keeps api/v1 free of SQLAlchemy)."""
-    return ScanService(session=session, queue=queue)
+    return ScanService(
+        session=session,
+        queue=queue,
+        redis_client=redis_client,
+        settings=settings,
+        metrics=metrics,
+    )

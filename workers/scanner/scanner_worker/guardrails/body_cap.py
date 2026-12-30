@@ -21,8 +21,13 @@ async def read_capped_stream(
 
     buf = bytearray()
     truncated = False
+    chunk_size = (
+        _STREAM_CHUNK_BYTES
+        if max_bytes > _STREAM_CHUNK_BYTES
+        else max(1, min(1024, max_bytes))
+    )
 
-    async for chunk in response.aiter_bytes(chunk_size=_STREAM_CHUNK_BYTES):
+    async for chunk in response.aiter_bytes(chunk_size=chunk_size):
         if not chunk:
             continue
         remaining = max_bytes - len(buf)

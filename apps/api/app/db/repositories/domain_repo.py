@@ -64,12 +64,14 @@ async def create_domain(
     hostname: str,
     verification_token: str,
     scan_cadence: str,
+    verification_method: str = "dns_txt",
 ) -> Domain:
     """Insert a new unverified domain scoped to organization_id."""
     domain = Domain(
         organization_id=organization_id,
         hostname=hostname,
         verification_token=verification_token,
+        verification_method=verification_method,
         scan_cadence=scan_cadence,
     )
     session.add(domain)
@@ -96,6 +98,38 @@ async def mark_verified(
     domain.verified_at = verified_at
     domain.verification_expires_at = expires_at
     domain.next_scan_at = next_scan_at
+    await session.flush()
+    await session.refresh(domain)
+    return domain
+
+
+async def update_domain_settings(
+    session: AsyncSession,
+    organization_id: UUID,
+    domain_id: UUID,
+    *,
+    scan_cadence: str,
+    preferred_scan_hour_utc: int,
+    verification_method: str,
+    reset_verification: bool,
+    next_scan_at: datetime | None,
+) -> Domain | None:
+    """Update a domain's schedule and verification method strictly scoped to organization_id."""
+    domain = await get_by_id(session, organization_id, domain_id)
+    if domain is None:
+        return None
+
+    domain.scan_cadence = scan_cadence
+    domain.preferred_scan_hour_utc = preferred_scan_hour_utc
+    domain.verification_method = verification_method
+    if reset_verification:
+        domain.is_verified = False
+        domain.verified_at = None
+        domain.verification_expires_at = None
+        domain.next_scan_at = None
+    else:
+        domain.next_scan_at = next_scan_at
+
     await session.flush()
     await session.refresh(domain)
     return domain

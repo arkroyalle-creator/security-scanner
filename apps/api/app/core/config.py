@@ -45,6 +45,10 @@ class Settings(BaseSettings):
     public_scan_timeout_seconds: float = Field(default=5.0, gt=0.0, le=30.0)
     ip_hash_salt: str = Field(default=_DEFAULT_DEV_IP_HASH_SALT, min_length=16)
 
+    # Queue-Flood Circuit Breaker (§7.3)
+    max_queue_depth: int = Field(default=1000, ge=1)
+    circuit_breaker_retry_after_seconds: int = Field(default=60, ge=5, le=3600)
+
     # Reports & Notification Channel Envelope Encryption (v4.0)
     channel_encryption_key: str = Field(default=_DEFAULT_DEV_CHANNEL_ENCRYPTION_KEY)
     reports_dir: str = "/var/lib/secscan/reports"

@@ -17,6 +17,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from app.api.health import router as health_router
 from app.api.v1.router import api_v1_router
 from app.core.auth import AsyncJWKSClient, AuthenticationError
+from app.core.circuit_breaker import QueueCircuitBreakerOpenError
 from app.core.config import Settings, get_settings
 from app.core.guardrails.domain_validator import InvalidHostnameError
 from app.core.guardrails.ssrf import SSRFBlockedError
@@ -297,6 +298,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             detail=str(exc),
         )
 
+    async def queue_circuit_breaker_handler(request: Request, exc: Exception) -> JSONResponse:
+        if not isinstance(exc, QueueCircuitBreakerOpenError):
+            raise exc
+        return _problem_response(
+            request,
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            problem_type="https://secscan.ai/problems/queue-overloaded",
+            title="Service Temporarily Overloaded",
+            detail=str(exc),
+            headers={"Retry-After": str(exc.retry_after_seconds)},
+        )
+
     async def passive_timeout_handler(request: Request, exc: Exception) -> JSONResponse:
         return _problem_response(
             request,
@@ -497,6 +510,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_exception_handler(StarletteHTTPException, http_exception_handler)
     app.add_exception_handler(AuthenticationError, authentication_error_handler)
     app.add_exception_handler(RateLimitExceededError, rate_limit_handler)
+    app.add_exception_handler(QueueCircuitBreakerOpenError, queue_circuit_breaker_handler)
     app.add_exception_handler(ServiceUnavailableError, service_unavailable_handler)
     app.add_exception_handler(PassiveCheckTimeoutError, passive_timeout_handler)
     app.add_exception_handler(InvalidHostnameError, invalid_hostname_handler)

@@ -84,6 +84,13 @@ PLAN_CATALOG: dict[PlanTier, PlanEntitlements] = {
     ),
 }
 
+PLAN_ALLOWED_CADENCES: dict[PlanTier, frozenset[str]] = {
+    "free": frozenset({"manual"}),
+    "starter": frozenset({"manual", "weekly"}),
+    "pro": frozenset({"manual", "weekly"}),
+    "agency": frozenset({"manual", "weekly", "daily"}),
+}
+
 
 @dataclass(frozen=True)
 class CheckoutSessionResult:
