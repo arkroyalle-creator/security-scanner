@@ -6,15 +6,25 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, Response, status
 
-from app.core.auth import AuthContext, require_org_role, require_org_role_or_api_key
+from app.core.auth import (
+    AuthContext,
+    require_human_org_role,
+    require_org_role,
+    require_org_role_or_api_key,
+)
 from app.schemas.finding import (
     BulkFindingTriageRequest,
     BulkFindingTriageResponse,
     DomainFindingsListResponse,
+    FindingAssigneeUpdateRequest,
+    FindingCommentCreateRequest,
+    FindingCommentListResponse,
+    FindingCommentResponse,
     FindingDetailResponse,
     FindingEventResponse,
     FindingTriageRequest,
     FindingTriageResponse,
+    OrgFindingsListResponse,
 )
 from app.schemas.scan import FindingResponse, FindingSeverity, FindingStatus
 from app.services.export_service import (
@@ -27,12 +37,50 @@ from app.services.finding_service import FindingService, get_finding_service
 router = APIRouter(prefix="/orgs/{org_id}", tags=["findings"])
 
 _ADMIN_ROLES = ("owner", "admin")
+_MEMBER_ROLES = ("owner", "admin", "member")
 
 
 def _extract_client_ip(request: Request) -> str | None:
     if request.client is None:
         return None
     return request.client.host
+
+
+@router.get(
+    "/findings",
+    response_model=OrgFindingsListResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def list_org_findings(
+    auth: Annotated[
+        AuthContext,
+        Depends(require_org_role_or_api_key("viewer", "findings:read")),
+    ],
+    service: Annotated[FindingService, Depends(get_finding_service)],
+    domain_id: Annotated[UUID | None, Query()] = None,
+    severity: Annotated[FindingSeverity | None, Query()] = None,
+    finding_status: Annotated[FindingStatus | None, Query(alias="status")] = None,
+    assigned_to: Annotated[str | None, Query()] = None,
+    cursor: Annotated[datetime | None, Query()] = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 25,
+) -> OrgFindingsListResponse:
+    """List findings across an organization with optional domain, severity, status, and assignee."""
+    items, next_cursor = await service.list_org_findings(
+        auth,
+        domain_id=domain_id,
+        severity=severity,
+        status=finding_status,
+        assigned_to=assigned_to,
+        cursor=cursor,
+        limit=limit,
+    )
+    return OrgFindingsListResponse(
+        organization_id=auth.organization_id,
+        domain_id=domain_id,
+        items=[FindingResponse.model_validate(item) for item in items],
+        next_cursor=next_cursor,
+        limit=limit,
+    )
 
 
 @router.get(
@@ -49,6 +97,7 @@ async def list_domain_findings(
     service: Annotated[FindingService, Depends(get_finding_service)],
     severity: Annotated[FindingSeverity | None, Query()] = None,
     finding_status: Annotated[FindingStatus | None, Query(alias="status")] = None,
+    assigned_to: Annotated[str | None, Query()] = None,
     cursor: Annotated[datetime | None, Query()] = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 25,
 ) -> DomainFindingsListResponse:
@@ -58,6 +107,7 @@ async def list_domain_findings(
         domain_id,
         severity=severity,
         status=finding_status,
+        assigned_to=assigned_to,
         cursor=cursor,
         limit=limit,
     )
@@ -175,6 +225,7 @@ async def get_finding_detail(
         resolved_at=finding.resolved_at,
         risk_accepted_until=finding.risk_accepted_until,
         suppression_reason=finding.suppression_reason,
+        assigned_to_user_id=finding.assigned_to_user_id,
         events=[FindingEventResponse.model_validate(ev) for ev in events],
     )
 
@@ -205,3 +256,89 @@ async def triage_finding(
         finding=FindingResponse.model_validate(finding),
         event=FindingEventResponse.model_validate(event),
     )
+
+
+@router.patch(
+    "/findings/{finding_id}/assignee",
+    response_model=FindingResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def assign_finding(
+    finding_id: UUID,
+    payload: FindingAssigneeUpdateRequest,
+    request: Request,
+    auth: Annotated[AuthContext, Depends(require_human_org_role(_MEMBER_ROLES))],
+    service: Annotated[FindingService, Depends(get_finding_service)],
+) -> FindingResponse:
+    """Assign or unassign a finding to a validated member of this organization (member+ human)."""
+    finding = await service.assign_finding(
+        auth,
+        finding_id,
+        assigned_to_user_id=payload.assigned_to_user_id,
+        ip_address=_extract_client_ip(request),
+    )
+    return FindingResponse.model_validate(finding)
+
+
+@router.get(
+    "/findings/{finding_id}/comments",
+    response_model=FindingCommentListResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def list_finding_comments(
+    finding_id: UUID,
+    auth: Annotated[
+        AuthContext,
+        Depends(require_org_role_or_api_key("viewer", "findings:read")),
+    ],
+    service: Annotated[FindingService, Depends(get_finding_service)],
+) -> FindingCommentListResponse:
+    """List chronological remediation comments for a tenant-scoped finding."""
+    items, total = await service.list_finding_comments(auth, finding_id)
+    return FindingCommentListResponse(
+        items=[FindingCommentResponse.model_validate(item) for item in items],
+        total=total,
+    )
+
+
+@router.post(
+    "/findings/{finding_id}/comments",
+    response_model=FindingCommentResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_finding_comment(
+    finding_id: UUID,
+    payload: FindingCommentCreateRequest,
+    request: Request,
+    auth: Annotated[AuthContext, Depends(require_human_org_role(_MEMBER_ROLES))],
+    service: Annotated[FindingService, Depends(get_finding_service)],
+) -> FindingCommentResponse:
+    """Create a secret-scrubbed remediation comment on a finding (member+ human)."""
+    comment = await service.create_finding_comment(
+        auth,
+        finding_id,
+        body=payload.body,
+        ip_address=_extract_client_ip(request),
+    )
+    return FindingCommentResponse.model_validate(comment)
+
+
+@router.delete(
+    "/findings/{finding_id}/comments/{comment_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+async def delete_finding_comment(
+    finding_id: UUID,
+    comment_id: UUID,
+    request: Request,
+    auth: Annotated[AuthContext, Depends(require_human_org_role(_MEMBER_ROLES))],
+    service: Annotated[FindingService, Depends(get_finding_service)],
+) -> Response:
+    """Delete a remediation comment (permitted only for author or org admin/owner)."""
+    await service.delete_finding_comment(
+        auth,
+        finding_id,
+        comment_id,
+        ip_address=_extract_client_ip(request),
+    )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

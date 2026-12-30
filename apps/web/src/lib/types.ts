@@ -247,6 +247,21 @@ export interface FindingRecord {
   resolved_at: string | null;
   risk_accepted_until?: string | null;
   suppression_reason?: string | null;
+  assigned_to_user_id?: string | null;
+}
+
+export interface FindingCommentItem {
+  id: string;
+  organization_id: string;
+  finding_id: string;
+  author_user_id: string;
+  body: string;
+  created_at: string;
+}
+
+export interface FindingCommentListResponse {
+  items: FindingCommentItem[];
+  total: number;
 }
 
 export interface BulkFindingTriageRequest {

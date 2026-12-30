@@ -82,6 +82,7 @@ class FindingResponse(BaseModel):
     resolved_at: datetime | None
     risk_accepted_until: datetime | None = None
     suppression_reason: str | None = None
+    assigned_to_user_id: UUID | None = None
 
 
 class ScanFindingsResponse(BaseModel):

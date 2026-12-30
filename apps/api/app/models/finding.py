@@ -69,6 +69,11 @@ class Finding(Base):
             "risk_accepted_until",
             postgresql_where=text("risk_accepted_until IS NOT NULL"),
         ),
+        Index(
+            "ix_findings_org_assignee",
+            "organization_id",
+            "assigned_to_user_id",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -139,3 +144,7 @@ class Finding(Base):
         nullable=True,
     )
     suppression_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    assigned_to_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        nullable=True,
+    )

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   Bot,
   CalendarClock,
@@ -12,8 +12,12 @@ import {
   History,
   Layers,
   Loader2,
+  MessageSquare,
   RefreshCw,
+  Send,
   ShieldAlert,
+  Trash2,
+  UserCheck,
   X,
 } from "lucide-react";
 
@@ -24,18 +28,25 @@ import { StatusBadge } from "@/components/StatusBadge";
 import {
   ApiError,
   bulkTriageFindings,
+  createFindingComment,
+  deleteFindingComment,
   exportDomainFindings,
   getFindingDetail,
   listDomainFindings,
+  listFindingComments,
+  listOrgMembers,
+  updateFindingAssignee,
   updateFindingStatus,
 } from "@/lib/api-client";
 import type {
   DomainRecord,
+  FindingCommentItem,
   FindingDetailResponse,
   FindingExportFormat,
   FindingRecord,
   FindingSeverity,
   FindingStatus,
+  OrgMemberItem,
   TriageableFindingStatus,
   WorkspaceCredentials,
 } from "@/lib/types";
@@ -66,6 +77,8 @@ export function FindingsTab({ credentials, domains }: FindingsTabProps) {
   );
   const [severityFilter, setSeverityFilter] = useState<FindingSeverity | "">("");
   const [statusFilter, setStatusFilter] = useState<FindingStatus | "">("");
+  const [assigneeFilter, setAssigneeFilter] = useState<string>("");
+  const [members, setMembers] = useState<OrgMemberItem[]>([]);
   const [findings, setFindings] = useState<FindingRecord[]>([]);
   const [loading, setLoading] = useState(false);
   const [exportingFormat, setExportingFormat] =
@@ -88,6 +101,19 @@ export function FindingsTab({ credentials, domains }: FindingsTabProps) {
   const [savingTriage, setSavingTriage] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
 
+  // Assignment & Remediation Comments state
+  const [savingAssignee, setSavingAssignee] = useState(false);
+  const [assigneeSaved, setAssigneeSaved] = useState(false);
+  const assigneeTimerRef = useRef<number | null>(null);
+  const [comments, setComments] = useState<FindingCommentItem[]>([]);
+  const [commentsTotal, setCommentsTotal] = useState(0);
+  const [commentsLoading, setCommentsLoading] = useState(false);
+  const [commentDraft, setCommentDraft] = useState("");
+  const [postingComment, setPostingComment] = useState(false);
+  const [deletingCommentId, setDeletingCommentId] = useState<string | null>(
+    null,
+  );
+
   // Bulk Selection & Action Toolbar state
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [bulkStatus, setBulkStatus] =
@@ -105,6 +131,62 @@ export function FindingsTab({ credentials, domains }: FindingsTabProps) {
     }
   }, [domains, selectedDomainId]);
 
+  useEffect(() => {
+    let active = true;
+    async function loadMembers() {
+      try {
+        const res = await listOrgMembers(credentials);
+        if (active) {
+          setMembers(res.items);
+        }
+      } catch {
+        // Gracefully fall back if caller lacks member-list permissions (e.g. 403).
+        if (active) {
+          setMembers([]);
+        }
+      }
+    }
+    void loadMembers();
+    return () => {
+      active = false;
+    };
+  }, [credentials]);
+
+  useEffect(() => {
+    return () => {
+      if (assigneeTimerRef.current !== null) {
+        window.clearTimeout(assigneeTimerRef.current);
+      }
+    };
+  }, []);
+
+  const membersByUserId = useMemo(() => {
+    const map = new Map<string, OrgMemberItem>();
+    for (const member of members) {
+      map.set(member.user_id, member);
+    }
+    return map;
+  }, [members]);
+
+  const formatUserLabel = useCallback(
+    (userId: string): string => {
+      const shortId = userId.slice(0, 8);
+      const member = membersByUserId.get(userId);
+      const isSelf =
+        credentials.authMode === "dev_header" &&
+        credentials.devUserId.trim().toLowerCase() === userId.toLowerCase();
+      const parts = [shortId];
+      if (member) {
+        parts.push(`· ${member.role}`);
+      }
+      if (isSelf) {
+        parts.push(dict.findingsCollab.youSuffix);
+      }
+      return parts.join(" ");
+    },
+    [credentials, dict.findingsCollab.youSuffix, membersByUserId],
+  );
+
   const fetchFindings = useCallback(async () => {
     if (!selectedDomainId) {
       setFindings([]);
@@ -116,6 +198,7 @@ export function FindingsTab({ credentials, domains }: FindingsTabProps) {
       const res = await listDomainFindings(credentials, selectedDomainId, {
         severity: severityFilter,
         status: statusFilter,
+        assigned_to: assigneeFilter || undefined,
       });
       setFindings(res.items);
     } catch (err) {
@@ -125,7 +208,13 @@ export function FindingsTab({ credentials, domains }: FindingsTabProps) {
     } finally {
       setLoading(false);
     }
-  }, [credentials, selectedDomainId, severityFilter, statusFilter]);
+  }, [
+    assigneeFilter,
+    credentials,
+    selectedDomainId,
+    severityFilter,
+    statusFilter,
+  ]);
 
   useEffect(() => {
     setSelectedIds(new Set());
@@ -198,11 +287,22 @@ export function FindingsTab({ credentials, domains }: FindingsTabProps) {
 
   async function openFindingDrawer(findingId: string) {
     setDrawerLoading(true);
+    setCommentsLoading(true);
     setDrawerError(null);
     setTriageValidationError(null);
+    setAssigneeSaved(false);
+    setCommentDraft("");
     try {
-      const detail = await getFindingDetail(credentials, findingId);
+      const [detail, commentRes] = await Promise.all([
+        getFindingDetail(credentials, findingId),
+        listFindingComments(credentials, findingId).catch(() => ({
+          items: [] as FindingCommentItem[],
+          total: 0,
+        })),
+      ]);
       setActiveFinding(detail);
+      setComments(commentRes.items);
+      setCommentsTotal(commentRes.total);
       const currentStatus = detail.status;
       if (
         currentStatus === "open" ||
@@ -222,6 +322,81 @@ export function FindingsTab({ credentials, domains }: FindingsTabProps) {
       );
     } finally {
       setDrawerLoading(false);
+      setCommentsLoading(false);
+    }
+  }
+
+  async function handleAssigneeChange(nextUserId: string) {
+    if (!activeFinding) return;
+    setSavingAssignee(true);
+    setAssigneeSaved(false);
+    setDrawerError(null);
+    try {
+      const updated = await updateFindingAssignee(
+        credentials,
+        activeFinding.id,
+        nextUserId ? nextUserId : null,
+      );
+      setActiveFinding((prev) =>
+        prev
+          ? { ...prev, assigned_to_user_id: updated.assigned_to_user_id ?? null }
+          : null,
+      );
+      setAssigneeSaved(true);
+      if (assigneeTimerRef.current !== null) {
+        window.clearTimeout(assigneeTimerRef.current);
+      }
+      assigneeTimerRef.current = window.setTimeout(() => {
+        setAssigneeSaved(false);
+      }, 2500);
+      await fetchFindings();
+    } catch (err) {
+      setDrawerError(
+        err instanceof Error ? err : new Error("Failed to update assignee."),
+      );
+    } finally {
+      setSavingAssignee(false);
+    }
+  }
+
+  async function handlePostComment(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!activeFinding) return;
+    const trimmed = commentDraft.trim();
+    if (!trimmed) return;
+
+    setPostingComment(true);
+    setDrawerError(null);
+    try {
+      await createFindingComment(credentials, activeFinding.id, trimmed);
+      setCommentDraft("");
+      const refreshed = await listFindingComments(credentials, activeFinding.id);
+      setComments(refreshed.items);
+      setCommentsTotal(refreshed.total);
+    } catch (err) {
+      setDrawerError(
+        err instanceof Error ? err : new Error("Failed to post comment."),
+      );
+    } finally {
+      setPostingComment(false);
+    }
+  }
+
+  async function handleDeleteComment(commentId: string) {
+    if (!activeFinding) return;
+    setDeletingCommentId(commentId);
+    setDrawerError(null);
+    try {
+      await deleteFindingComment(credentials, activeFinding.id, commentId);
+      const refreshed = await listFindingComments(credentials, activeFinding.id);
+      setComments(refreshed.items);
+      setCommentsTotal(refreshed.total);
+    } catch (err) {
+      setDrawerError(
+        err instanceof Error ? err : new Error("Failed to delete comment."),
+      );
+    } finally {
+      setDeletingCommentId(null);
     }
   }
 
@@ -367,6 +542,22 @@ export function FindingsTab({ credentials, domains }: FindingsTabProps) {
             <option value="fixed">Fixed</option>
             <option value="false_positive">False Positive</option>
             <option value="accepted_risk">Accepted Risk</option>
+          </select>
+
+          <select
+            value={assigneeFilter}
+            onChange={(e) => setAssigneeFilter(e.target.value)}
+            aria-label={dict.findingsCollab.assigneeFilterLabel}
+            className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-slate-200 focus:border-emerald-500/70 focus:outline-none"
+          >
+            <option value="">{dict.findingsCollab.allAssignees}</option>
+            <option value="me">{dict.findingsCollab.assignedToMe}</option>
+            <option value="unassigned">{dict.findingsCollab.unassigned}</option>
+            {members.map((member) => (
+              <option key={member.id} value={member.user_id}>
+                {formatUserLabel(member.user_id)}
+              </option>
+            ))}
           </select>
         </div>
 
@@ -575,6 +766,18 @@ export function FindingsTab({ credentials, domains }: FindingsTabProps) {
                         <span className="inline-flex items-center gap-1 rounded-full border border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5 text-[10px] font-semibold text-cyan-300">
                           <Bot className="h-3 w-3" />
                           AI Triaged
+                        </span>
+                      )}
+                      {finding.assigned_to_user_id && (
+                        <span
+                          dir="ltr"
+                          className="inline-flex items-center gap-1 rounded-full border border-indigo-500/35 bg-indigo-500/10 px-2 py-0.5 font-mono text-[10px] font-semibold text-indigo-300"
+                        >
+                          <UserCheck className="h-3 w-3" />
+                          <span>
+                            {dict.findingsCollab.assignedBadgePrefix}:{" "}
+                            {formatUserLabel(finding.assigned_to_user_id)}
+                          </span>
                         </span>
                       )}
                       {finding.risk_accepted_until && (
@@ -843,6 +1046,56 @@ export function FindingsTab({ credentials, domains }: FindingsTabProps) {
                     </section>
                   )}
 
+                  {/* Remediation Owner Assignment (PATCH /findings/{id}/assignee) */}
+                  <section className="rounded-2xl border border-slate-800 bg-slate-950/80 p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h4 className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-300">
+                        <UserCheck className="h-3.5 w-3.5 text-indigo-400" />
+                        <span>{dict.findingsCollab.assigneeSectionTitle}</span>
+                      </h4>
+                      {savingAssignee && (
+                        <span className="inline-flex items-center gap-1 text-[11px] text-slate-400">
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                          <span>{dict.findingsCollab.assigneeSaving}</span>
+                        </span>
+                      )}
+                      {!savingAssignee && assigneeSaved && (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[11px] font-semibold text-emerald-300">
+                          <Check className="h-3 w-3" />
+                          <span>{dict.findingsCollab.assigneeSaved}</span>
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-2.5">
+                      <select
+                        value={activeFinding.assigned_to_user_id ?? ""}
+                        onChange={(e) =>
+                          void handleAssigneeChange(e.target.value)
+                        }
+                        disabled={savingAssignee}
+                        aria-label={dict.findingsCollab.assigneeLabel}
+                        className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-100 focus:border-emerald-500/70 focus:outline-none disabled:opacity-60"
+                      >
+                        <option value="">{dict.findingsCollab.unassigned}</option>
+                        {activeFinding.assigned_to_user_id &&
+                          !membersByUserId.has(
+                            activeFinding.assigned_to_user_id,
+                          ) && (
+                            <option value={activeFinding.assigned_to_user_id}>
+                              {formatUserLabel(
+                                activeFinding.assigned_to_user_id,
+                              )}
+                            </option>
+                          )}
+                        {members.map((member) => (
+                          <option key={member.id} value={member.user_id}>
+                            {formatUserLabel(member.user_id)}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </section>
+
                   {/* Human Triage Form (PATCH /findings/{id}) */}
                   <form
                     onSubmit={handleTriageSubmit}
@@ -933,6 +1186,122 @@ export function FindingsTab({ credentials, domains }: FindingsTabProps) {
                       </button>
                     </div>
                   </form>
+
+                  {/* Remediation Notes & Discussion Thread */}
+                  <section className="rounded-2xl border border-slate-800 bg-slate-950/80 p-4">
+                    <div className="flex items-center justify-between gap-2">
+                      <h4 className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-300">
+                        <MessageSquare className="h-3.5 w-3.5 text-emerald-400" />
+                        <span>
+                          {dict.findingsCollab.notesTitle} ({commentsTotal})
+                        </span>
+                      </h4>
+                    </div>
+
+                    {commentsLoading ? (
+                      <div className="mt-3 flex items-center justify-center py-4">
+                        <Loader2 className="h-4 w-4 animate-spin text-slate-400" />
+                      </div>
+                    ) : comments.length === 0 ? (
+                      <p className="mt-3 rounded-xl border border-dashed border-slate-800 px-3 py-4 text-center text-xs text-slate-500">
+                        {dict.findingsCollab.notesEmpty}
+                      </p>
+                    ) : (
+                      <ol className="mt-3 space-y-2.5">
+                        {comments.map((comment) => {
+                          const authorMember = membersByUserId.get(
+                            comment.author_user_id,
+                          );
+                          return (
+                            <li
+                              key={comment.id}
+                              className="rounded-xl border border-slate-800/90 bg-slate-900/70 p-3 text-xs"
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span
+                                    dir="ltr"
+                                    className="font-mono text-[11px] font-semibold text-slate-200"
+                                  >
+                                    {comment.author_user_id.slice(0, 8)}
+                                  </span>
+                                  {authorMember && (
+                                    <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-cyan-300">
+                                      {authorMember.role}
+                                    </span>
+                                  )}
+                                  <span
+                                    dir="ltr"
+                                    className="font-mono text-[10px] text-slate-500"
+                                  >
+                                    {new Date(
+                                      comment.created_at,
+                                    ).toLocaleString()}
+                                  </span>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void handleDeleteComment(comment.id)
+                                  }
+                                  disabled={deletingCommentId === comment.id}
+                                  aria-label={dict.findingsCollab.deleteComment}
+                                  className="inline-flex items-center gap-1 rounded border border-slate-800 px-2 py-0.5 text-[10px] font-medium text-slate-400 transition-colors hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-300 disabled:opacity-50"
+                                >
+                                  {deletingCommentId === comment.id ? (
+                                    <Loader2 className="h-3 w-3 animate-spin" />
+                                  ) : (
+                                    <Trash2 className="h-3 w-3" />
+                                  )}
+                                  <span>
+                                    {dict.findingsCollab.deleteComment}
+                                  </span>
+                                </button>
+                              </div>
+                              <p
+                                dir="auto"
+                                className="mt-2 whitespace-pre-wrap break-words leading-relaxed text-slate-200"
+                              >
+                                {comment.body}
+                              </p>
+                            </li>
+                          );
+                        })}
+                      </ol>
+                    )}
+
+                    <form onSubmit={handlePostComment} className="mt-3 space-y-2">
+                      <textarea
+                        value={commentDraft}
+                        onChange={(e) => setCommentDraft(e.target.value)}
+                        rows={3}
+                        maxLength={2000}
+                        placeholder={dict.findingsCollab.notePlaceholder}
+                        className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:border-emerald-500/70 focus:outline-none"
+                      />
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[11px] text-slate-500">
+                          {dict.findingsCollab.secretScrubHint}
+                        </span>
+                        <button
+                          type="submit"
+                          disabled={postingComment || !commentDraft.trim()}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 transition-colors hover:bg-emerald-400 disabled:opacity-50"
+                        >
+                          {postingComment ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <Send className="h-3.5 w-3.5" />
+                          )}
+                          <span>
+                            {postingComment
+                              ? dict.findingsCollab.postingComment
+                              : dict.findingsCollab.postComment}
+                          </span>
+                        </button>
+                      </div>
+                    </form>
+                  </section>
 
                   {/* Redacted Evidence JSON */}
                   <section>

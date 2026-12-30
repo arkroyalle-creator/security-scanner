@@ -7,6 +7,7 @@ from app.models.audit_log import AuditLog
 from app.models.base import Base
 from app.models.domain import Domain
 from app.models.finding import Finding
+from app.models.finding_comment import FindingComment
 from app.models.finding_event import FindingEvent
 from app.models.notification_channel import NotificationChannel
 from app.models.org_purge_job import OrgPurgeJob
@@ -24,6 +25,7 @@ __all__ = [
     "Base",
     "Domain",
     "Finding",
+    "FindingComment",
     "FindingEvent",
     "NotificationChannel",
     "OrgPurgeJob",

@@ -3,11 +3,12 @@
 from datetime import UTC, datetime
 from uuid import UUID
 
-from sqlalchemy import case, select
+from sqlalchemy import case, delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.guardrails.redactor import redact_text
 from app.models.finding import Finding
+from app.models.finding_comment import FindingComment
 from app.models.finding_event import FindingEvent
 
 _SEVERITY_ORDER = {
@@ -26,6 +27,8 @@ async def list_findings_for_domain(
     *,
     severity: str | None = None,
     status: str | None = None,
+    assigned_to_user_id: UUID | None = None,
+    unassigned_only: bool = False,
     cursor: datetime | None = None,
     limit: int = 25,
 ) -> list[Finding]:
@@ -38,6 +41,40 @@ async def list_findings_for_domain(
         stmt = stmt.where(Finding.severity == severity)
     if status is not None:
         stmt = stmt.where(Finding.status == status)
+    if unassigned_only:
+        stmt = stmt.where(Finding.assigned_to_user_id.is_(None))
+    elif assigned_to_user_id is not None:
+        stmt = stmt.where(Finding.assigned_to_user_id == assigned_to_user_id)
+    if cursor is not None:
+        stmt = stmt.where(Finding.last_seen_at < cursor)
+    stmt = stmt.order_by(Finding.last_seen_at.desc(), Finding.id.desc()).limit(limit)
+    return list((await session.execute(stmt)).scalars().all())
+
+
+async def list_findings_for_org(
+    session: AsyncSession,
+    organization_id: UUID,
+    *,
+    domain_id: UUID | None = None,
+    severity: str | None = None,
+    status: str | None = None,
+    assigned_to_user_id: UUID | None = None,
+    unassigned_only: bool = False,
+    cursor: datetime | None = None,
+    limit: int = 25,
+) -> list[Finding]:
+    """List findings across organization_id with domain, severity, status, and assignee filters."""
+    stmt = select(Finding).where(Finding.organization_id == organization_id)
+    if domain_id is not None:
+        stmt = stmt.where(Finding.domain_id == domain_id)
+    if severity is not None:
+        stmt = stmt.where(Finding.severity == severity)
+    if status is not None:
+        stmt = stmt.where(Finding.status == status)
+    if unassigned_only:
+        stmt = stmt.where(Finding.assigned_to_user_id.is_(None))
+    elif assigned_to_user_id is not None:
+        stmt = stmt.where(Finding.assigned_to_user_id == assigned_to_user_id)
     if cursor is not None:
         stmt = stmt.where(Finding.last_seen_at < cursor)
     stmt = stmt.order_by(Finding.last_seen_at.desc(), Finding.id.desc()).limit(limit)
@@ -249,3 +286,113 @@ async def bulk_update_finding_statuses(
 
     await session.flush()
     return ordered
+
+
+async def update_finding_assignee(
+    session: AsyncSession,
+    organization_id: UUID,
+    finding_id: UUID,
+    *,
+    assigned_to_user_id: UUID | None,
+) -> tuple[Finding, UUID | None] | None:
+    """Row-lock finding and update assigned_to_user_id, returning (finding, previous_assignee)."""
+    stmt = (
+        select(Finding)
+        .where(
+            Finding.organization_id == organization_id,
+            Finding.id == finding_id,
+        )
+        .with_for_update()
+    )
+    finding = (await session.execute(stmt)).scalar_one_or_none()
+    if finding is None:
+        return None
+
+    previous_assignee = finding.assigned_to_user_id
+    finding.assigned_to_user_id = assigned_to_user_id
+    await session.flush()
+    await session.refresh(finding)
+    return (finding, previous_assignee)
+
+
+async def list_finding_comments(
+    session: AsyncSession,
+    organization_id: UUID,
+    finding_id: UUID,
+    *,
+    limit: int = 100,
+) -> tuple[list[FindingComment], int]:
+    """Return chronological comments (oldest-first, capped at limit) and total count."""
+    count_stmt = select(func.count(FindingComment.id)).where(
+        FindingComment.organization_id == organization_id,
+        FindingComment.finding_id == finding_id,
+    )
+    total = int((await session.execute(count_stmt)).scalar_one())
+
+    items_stmt = (
+        select(FindingComment)
+        .where(
+            FindingComment.organization_id == organization_id,
+            FindingComment.finding_id == finding_id,
+        )
+        .order_by(FindingComment.created_at.asc(), FindingComment.id.asc())
+        .limit(limit)
+    )
+    items = list((await session.execute(items_stmt)).scalars().all())
+    return (items, total)
+
+
+async def create_finding_comment(
+    session: AsyncSession,
+    organization_id: UUID,
+    finding_id: UUID,
+    *,
+    author_user_id: UUID,
+    body: str,
+) -> FindingComment:
+    """Insert a new tenant-scoped remediation comment on a finding."""
+    comment = FindingComment(
+        organization_id=organization_id,
+        finding_id=finding_id,
+        author_user_id=author_user_id,
+        body=body,
+    )
+    session.add(comment)
+    await session.flush()
+    await session.refresh(comment)
+    return comment
+
+
+async def get_finding_comment(
+    session: AsyncSession,
+    organization_id: UUID,
+    finding_id: UUID,
+    comment_id: UUID,
+) -> FindingComment | None:
+    """Fetch a single remediation comment strictly scoped to (organization_id, finding_id)."""
+    stmt = select(FindingComment).where(
+        FindingComment.organization_id == organization_id,
+        FindingComment.finding_id == finding_id,
+        FindingComment.id == comment_id,
+    )
+    return (await session.execute(stmt)).scalar_one_or_none()
+
+
+async def delete_finding_comment(
+    session: AsyncSession,
+    organization_id: UUID,
+    finding_id: UUID,
+    comment_id: UUID,
+) -> bool:
+    """Delete a remediation comment strictly scoped to (organization_id, finding_id)."""
+    stmt = (
+        delete(FindingComment)
+        .where(
+            FindingComment.organization_id == organization_id,
+            FindingComment.finding_id == finding_id,
+            FindingComment.id == comment_id,
+        )
+        .returning(FindingComment.id)
+    )
+    deleted_id = (await session.execute(stmt)).scalar_one_or_none()
+    return deleted_id is not None

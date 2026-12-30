@@ -379,6 +379,35 @@ def require_org_role(
     return _dependency
 
 
+def require_human_org_role(
+    allowed_roles: tuple[OrgRole, ...],
+) -> Callable[..., Awaitable[AuthContext]]:
+    """Require human org membership (>= allowed_roles); rejects X-API-Key with 403 Forbidden."""
+
+    async def _dependency(
+        request: Request,
+        org_id: UUID,
+        session: Annotated[AsyncSession, Depends(get_db)],
+        settings: Annotated[Settings, Depends(get_app_settings)],
+        jwks_client: Annotated[JWKSClientProtocol | None, Depends(get_jwks_client)],
+    ) -> AuthContext:
+        if _extract_api_key_credential(request) is not None:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="API key authentication is not permitted for this human-only endpoint.",
+            )
+        return await _resolve_human_auth_context(
+            request=request,
+            org_id=org_id,
+            allowed_roles=allowed_roles,
+            session=session,
+            settings=settings,
+            jwks_client=jwks_client,
+        )
+
+    return _dependency
+
+
 def require_org_role_or_api_key(
     min_role: OrgRole,
     required_scope: str | tuple[str, ...],

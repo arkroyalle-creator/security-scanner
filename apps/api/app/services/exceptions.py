@@ -38,6 +38,10 @@ class FindingNotFoundError(Exception):
     """Raised when a requested finding does not exist within the organization."""
 
 
+class FindingCommentNotFoundError(Exception):
+    """Raised when a requested finding comment does not exist within the organization."""
+
+
 class ReportNotFoundError(Exception):
     """Raised when a generated scan report does not exist or cannot be located."""
 

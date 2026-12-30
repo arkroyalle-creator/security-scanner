@@ -324,6 +324,25 @@ export interface Dictionary {
     expiringSoonBadge: string;
     suppressionReasonLabel: string;
   };
+  findingsCollab: {
+    allAssignees: string;
+    assignedToMe: string;
+    unassigned: string;
+    assigneeFilterLabel: string;
+    assigneeSectionTitle: string;
+    assigneeLabel: string;
+    assigneeSaving: string;
+    assigneeSaved: string;
+    assignedBadgePrefix: string;
+    notesTitle: string;
+    notesEmpty: string;
+    notePlaceholder: string;
+    secretScrubHint: string;
+    postComment: string;
+    postingComment: string;
+    deleteComment: string;
+    youSuffix: string;
+  };
   team: {
     title: string;
     subtitle: string;
@@ -752,6 +771,28 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
       expiringSoonBadge: "Expiring soon",
       suppressionReasonLabel: "Suppression Reason",
     },
+    findingsCollab: {
+      allAssignees: "All Assignees",
+      assignedToMe: "Assigned to Me",
+      unassigned: "Unassigned",
+      assigneeFilterLabel: "Filter by assignee",
+      assigneeSectionTitle: "Remediation Owner (Member+)",
+      assigneeLabel: "Assigned owner",
+      assigneeSaving: "Saving...",
+      assigneeSaved: "Saved",
+      assignedBadgePrefix: "Owner",
+      notesTitle: "Remediation Notes & Discussion",
+      notesEmpty:
+        "No remediation notes yet. Share patch progress, PR links, or verification details below.",
+      notePlaceholder:
+        "Add a remediation update, PR reference, or verification note...",
+      secretScrubHint:
+        "Secrets and credentials are automatically redacted before saving (INV-06).",
+      postComment: "Post Comment",
+      postingComment: "Posting...",
+      deleteComment: "Delete",
+      youSuffix: "(You)",
+    },
     team: {
       title: "Team Members & RBAC",
       subtitle:
@@ -1179,6 +1220,28 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
       riskAcceptedUntilPrefix: "قبووڵکردنی مەترسی هەتا",
       expiringSoonBadge: "بەم زووانە بەسەر دەچێت",
       suppressionReasonLabel: "هۆکاری پەسەندکردن",
+    },
+    findingsCollab: {
+      allAssignees: "هەموو بەرپرسەکان",
+      assignedToMe: "تەرخانکراو بۆ من",
+      unassigned: "بێ بەرپرس",
+      assigneeFilterLabel: "فلتەر بەپێی بەرپرس",
+      assigneeSectionTitle: "بەرپرسی چارەسەرکردن (ئەندام+)",
+      assigneeLabel: "بەرپرسی چارەسەر",
+      assigneeSaving: "پاشەکەوت دەکرێت...",
+      assigneeSaved: "پاشەکەوتکرا",
+      assignedBadgePrefix: "بەرپرس",
+      notesTitle: "تێبینییەکانی چارەسەرکردن و گفتوگۆ",
+      notesEmpty:
+        "هێشتا هیچ تێبینییەک نەنووسراوە. پێشکەوتنی چاککردن یان لینکی PR لێرە هاوبەش بکە.",
+      notePlaceholder:
+        "تێبینییەکی چارەسەرکردن یان وردەکاری پشتڕاستکردنەوە بنووسە...",
+      secretScrubHint:
+        "نهێنی و کلیلەکان پێش پاشەکەوتکردن بە خۆکارانە دەسڕێنەوە (INV-06).",
+      postComment: "ناردنی تێبینی",
+      postingComment: "دەنێردرێت...",
+      deleteComment: "سڕینەوە",
+      youSuffix: "(تۆ)",
     },
     team: {
       title: "ئەندامانی تیم و دەسەڵاتەکان (RBAC)",

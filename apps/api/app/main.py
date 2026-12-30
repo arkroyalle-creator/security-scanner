@@ -36,6 +36,7 @@ from app.services.exceptions import (
     DomainNotFoundError,
     DomainNotVerifiedError,
     DomainVerificationFailedError,
+    FindingCommentNotFoundError,
     FindingNotFoundError,
     ForbiddenError,
     InvalidNotificationConfigError,
@@ -402,6 +403,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             detail=str(exc),
         )
 
+    async def finding_comment_not_found_handler(
+        request: Request,
+        exc: Exception,
+    ) -> JSONResponse:
+        return _problem_response(
+            request,
+            status_code=status.HTTP_404_NOT_FOUND,
+            problem_type="urn:secscan:error:finding-comment-not-found",
+            title="Finding Comment Not Found",
+            detail=str(exc),
+        )
+
     async def report_not_found_handler(request: Request, exc: Exception) -> JSONResponse:
         return _problem_response(
             request,
@@ -542,6 +555,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_exception_handler(ScanNotFoundError, scan_not_found_handler)
     app.add_exception_handler(ScanStateConflictError, scan_state_conflict_handler)
     app.add_exception_handler(FindingNotFoundError, finding_not_found_handler)
+    app.add_exception_handler(FindingCommentNotFoundError, finding_comment_not_found_handler)
     app.add_exception_handler(ReportNotFoundError, report_not_found_handler)
     app.add_exception_handler(ReportIntegrityError, report_integrity_handler)
     app.add_exception_handler(

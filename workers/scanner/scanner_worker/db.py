@@ -139,6 +139,7 @@ findings_table = Table(
     Column("resolved_at", DateTime(timezone=True), nullable=True),
     Column("risk_accepted_until", DateTime(timezone=True), nullable=True),
     Column("suppression_reason", Text, nullable=True),
+    Column("assigned_to_user_id", PG_UUID(as_uuid=True), nullable=True),
 )
 
 finding_events_table = Table(

@@ -14,8 +14,11 @@ import type {
   DomainTrendsResponse,
   DomainUpdateRequest,
   DomainVerifyResponse,
+  FindingCommentItem,
+  FindingCommentListResponse,
   FindingDetailResponse,
   FindingExportFormat,
+  FindingRecord,
   FindingSeverity,
   FindingStatus,
   FindingTriageResponse,
@@ -451,6 +454,7 @@ export async function listDomainFindings(
   filters: {
     severity?: FindingSeverity | "";
     status?: FindingStatus | "";
+    assigned_to?: string;
   } = {},
 ): Promise<DomainFindingsListResponse> {
   const orgId = encodeURIComponent(creds.organizationId.trim());
@@ -460,6 +464,9 @@ export async function listDomainFindings(
   }
   if (filters.status) {
     params.set("status", filters.status);
+  }
+  if (filters.assigned_to) {
+    params.set("assigned_to", filters.assigned_to);
   }
   return requestJson<DomainFindingsListResponse>(
     `/api/v1/orgs/${orgId}/domains/${encodeURIComponent(domainId)}/findings?${params.toString()}`,
@@ -542,6 +549,64 @@ export async function bulkTriageFindings(
       method: "POST",
       creds,
       body: payload,
+    },
+  );
+}
+
+export async function updateFindingAssignee(
+  creds: WorkspaceCredentials,
+  findingId: string,
+  assignedToUserId: string | null,
+): Promise<FindingRecord> {
+  const orgId = encodeURIComponent(creds.organizationId.trim());
+  return requestJson<FindingRecord>(
+    `/api/v1/orgs/${orgId}/findings/${encodeURIComponent(findingId)}/assignee`,
+    {
+      method: "PATCH",
+      creds,
+      body: { assigned_to_user_id: assignedToUserId },
+    },
+  );
+}
+
+export async function listFindingComments(
+  creds: WorkspaceCredentials,
+  findingId: string,
+): Promise<FindingCommentListResponse> {
+  const orgId = encodeURIComponent(creds.organizationId.trim());
+  return requestJson<FindingCommentListResponse>(
+    `/api/v1/orgs/${orgId}/findings/${encodeURIComponent(findingId)}/comments`,
+    { creds },
+  );
+}
+
+export async function createFindingComment(
+  creds: WorkspaceCredentials,
+  findingId: string,
+  body: string,
+): Promise<FindingCommentItem> {
+  const orgId = encodeURIComponent(creds.organizationId.trim());
+  return requestJson<FindingCommentItem>(
+    `/api/v1/orgs/${orgId}/findings/${encodeURIComponent(findingId)}/comments`,
+    {
+      method: "POST",
+      creds,
+      body: { body },
+    },
+  );
+}
+
+export async function deleteFindingComment(
+  creds: WorkspaceCredentials,
+  findingId: string,
+  commentId: string,
+): Promise<void> {
+  const orgId = encodeURIComponent(creds.organizationId.trim());
+  return requestJson<void>(
+    `/api/v1/orgs/${orgId}/findings/${encodeURIComponent(findingId)}/comments/${encodeURIComponent(commentId)}`,
+    {
+      method: "DELETE",
+      creds,
     },
   );
 }
