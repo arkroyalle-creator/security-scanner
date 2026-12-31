@@ -33,6 +33,26 @@ _MAX_BODY_BYTES = 16_384
 _MAX_REDIRECTS = 3
 _REDIRECT_STATUSES = frozenset({301, 302, 307, 308})
 _SERVER_VERSION_RE = re.compile(r"/\d")
+_SECURITY_TXT_CONTACT_RE = re.compile(r"(?im)^\s*Contact\s*:\s*\S+")
+_HTML_PREFIXES = ("<!doctype html", "<html", "<head", "<body")
+
+
+def _is_valid_rfc9116_security_txt(resp: "FetchedHTTPResponse") -> bool:
+    """Validate RFC 9116 security.txt (200 OK, non-HTML, contains Contact: line)."""
+    if resp.status_code != 200:
+        return False
+    ct_vals = [
+        v.split(";", 1)[0].strip().lower()
+        for k, v in resp.headers
+        if k.lower() == "content-type"
+    ]
+    if any(ct in {"text/html", "application/xhtml+xml"} for ct in ct_vals):
+        return False
+    preview = resp.body_preview.lstrip()
+    lower_head = preview[:256].lower()
+    if any(lower_head.startswith(prefix) for prefix in _HTML_PREFIXES):
+        return False
+    return _SECURITY_TXT_CONTACT_RE.search(preview) is not None
 
 
 @dataclass(frozen=True)
@@ -117,7 +137,7 @@ class HttpxFetcher:
                 return FetchedHTTPResponse(
                     status_code=response.status_code,
                     headers=raw_headers,
-                    body_preview=redact_text(body_text, max_length=500),
+                    body_preview=redact_text(body_text, max_length=2000),
                     final_scheme=scheme,
                     url=url,
                 )
@@ -254,11 +274,23 @@ class PassiveHttpHygienePlugin(BaseScannerPlugin):
             )
 
         security_txt_status: int | None = None
+        security_txt_valid = False
         try:
             sec_resp = await self._fetch_safe(url=security_txt_url, ctx=ctx)
             security_txt_status = sec_resp.status_code
+            security_txt_valid = _is_valid_rfc9116_security_txt(sec_resp)
         except (SSRFBlockedError, httpx.HTTPError, OSError, TimeoutError):
             security_txt_status = None
+
+        if not security_txt_valid:
+            fallback_sec_url = f"{base_url}/security.txt"
+            try:
+                fb_resp = await self._fetch_safe(url=fallback_sec_url, ctx=ctx)
+                if _is_valid_rfc9116_security_txt(fb_resp):
+                    security_txt_valid = True
+                    security_txt_status = fb_resp.status_code
+            except (SSRFBlockedError, httpx.HTTPError, OSError, TimeoutError):
+                pass
 
         headers = root_resp.headers
         tech_stack: list[str] = []
@@ -478,8 +510,71 @@ class PassiveHttpHygienePlugin(BaseScannerPlugin):
                 )
             )
 
-        # 8. Missing /.well-known/security.txt
-        if security_txt_status != 200:
+        # 8. Missing or unsafe Referrer-Policy header (CWE-200)
+        referrer_vals = [v.strip() for v in _header_values(headers, "Referrer-Policy") if v.strip()]
+        referrer_tokens = [
+            tok.strip().lower()
+            for raw in referrer_vals
+            for tok in raw.split(",")
+            if tok.strip()
+        ]
+        if not referrer_tokens or "unsafe-url" in referrer_tokens:
+            findings.append(
+                UnifiedFinding(
+                    plugin_id=self.plugin_id,
+                    check_id="MISSING_REFERRER_POLICY",
+                    asset_value=base_url,
+                    location=root_url,
+                    title=(
+                        "Unsafe Referrer-Policy ('unsafe-url') Configured"
+                        if "unsafe-url" in referrer_tokens
+                        else "Missing Referrer-Policy HTTP Security Header"
+                    ),
+                    severity="low",
+                    cvss_score=Decimal("3.1"),
+                    cwe_id="CWE-200",
+                    owasp_category="A05:2021",
+                    evidence=redact_dict({
+                        "url": root_url,
+                        "header": "Referrer-Policy",
+                        "observed": referrer_vals,
+                    }),
+                    remediation_summary=(
+                        "Set 'Referrer-Policy: strict-origin-when-cross-origin' (or 'no-referrer') "
+                        "to prevent sensitive URL paths and query parameters from leaking to "
+                        "third-party origins."
+                    ),
+                )
+            )
+
+        # 9. Missing Permissions-Policy / Feature-Policy header (CWE-693)
+        perm_vals = [v.strip() for v in _header_values(headers, "Permissions-Policy") if v.strip()]
+        feat_vals = [v.strip() for v in _header_values(headers, "Feature-Policy") if v.strip()]
+        if not perm_vals and not feat_vals:
+            findings.append(
+                UnifiedFinding(
+                    plugin_id=self.plugin_id,
+                    check_id="MISSING_PERMISSIONS_POLICY",
+                    asset_value=base_url,
+                    location=root_url,
+                    title="Missing Permissions-Policy HTTP Security Header",
+                    severity="info",
+                    cvss_score=Decimal("0.0"),
+                    cwe_id="CWE-693",
+                    owasp_category="A05:2021",
+                    evidence=redact_dict({
+                        "url": root_url,
+                        "header": "Permissions-Policy",
+                    }),
+                    remediation_summary=(
+                        "Add a restrictive Permissions-Policy header (e.g., "
+                        "'camera=(), microphone=(), geolocation=()') to disable unused APIs."
+                    ),
+                )
+            )
+
+        # 10. Missing or invalid RFC 9116 /.well-known/security.txt (soft-404 immune)
+        if not security_txt_valid:
             findings.append(
                 UnifiedFinding(
                     plugin_id=self.plugin_id,
@@ -494,9 +589,11 @@ class PassiveHttpHygienePlugin(BaseScannerPlugin):
                     evidence=redact_dict({
                         "url": security_txt_url,
                         "status_code": security_txt_status,
+                        "rfc9116_valid": False,
                     }),
                     remediation_summary=(
-                        "Publish an RFC 9116 /.well-known/security.txt contact policy."
+                        "Publish an RFC 9116 /.well-known/security.txt plain-text policy "
+                        "containing at least one valid 'Contact:' directive."
                     ),
                 )
             )

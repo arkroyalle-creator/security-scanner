@@ -5,6 +5,8 @@ import uuid
 import dns.exception
 import httpx
 
+from scanner_worker.ai.base import AITriageInput, ReportLanguage
+from scanner_worker.ai.templates import build_deterministic_fallback
 from scanner_worker.contracts import PluginContext
 from scanner_worker.plugins.dns_hygiene_plugin import DnsHygienePlugin
 from scanner_worker.plugins.passive_http_plugin import (
@@ -28,7 +30,15 @@ class _StubFetcher:
         timeout_seconds: float,
     ) -> FetchedHTTPResponse:
         self.called_urls.append(url)
-        return self._responses[url]
+        if url in self._responses:
+            return self._responses[url]
+        return FetchedHTTPResponse(
+            status_code=404,
+            headers=(),
+            body_preview="Not Found",
+            final_scheme="https",
+            url=url,
+        )
 
 
 class _StubHostResolver:
@@ -109,6 +119,8 @@ async def test_passive_http_plugin_weak_site_emits_findings_and_redacts_cookie()
         "permissive_cors_credentials",
         "insecure_cookie_flags",
         "server_version_disclosure",
+        "MISSING_REFERRER_POLICY",
+        "MISSING_PERMISSIONS_POLICY",
         "missing_security_txt",
     }
     assert by_check["permissive_cors_credentials"].severity == "high"
@@ -125,6 +137,8 @@ async def test_passive_http_plugin_hardened_site_emits_zero_findings() -> None:
                 ("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'"),
                 ("X-Content-Type-Options", "nosniff"),
                 ("X-Frame-Options", "DENY"),
+                ("Referrer-Policy", "strict-origin-when-cross-origin"),
+                ("Permissions-Policy", "camera=(), microphone=(), geolocation=()"),
                 ("Server", "cloudflare"),
                 ("Set-Cookie", "sid=opaque; Secure; HttpOnly; SameSite=Strict"),
             ),
@@ -257,3 +271,124 @@ async def test_httpx_fetcher_passes_sni_hostname_as_str_never_bytes() -> None:
     assert not isinstance(https_sni, bytes)
     assert https_sni == "example.com"
     assert "sni_hostname" not in captured_requests[1].extensions
+
+
+async def test_passive_http_flags_unsafe_referrer_policy_and_permissions_policy() -> None:
+    ctx = _make_ctx()
+    fetcher = _StubFetcher({
+        "https://app.example.com/": FetchedHTTPResponse(
+            status_code=200,
+            headers=(
+                ("Strict-Transport-Security", "max-age=31536000"),
+                ("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'"),
+                ("X-Content-Type-Options", "nosniff"),
+                ("X-Frame-Options", "DENY"),
+                ("Referrer-Policy", "unsafe-url"),
+            ),
+            body_preview="<html>ok</html>",
+            final_scheme="https",
+            url="https://app.example.com/",
+        ),
+        "https://app.example.com/.well-known/security.txt": FetchedHTTPResponse(
+            status_code=200,
+            headers=(("Content-Type", "text/plain"),),
+            body_preview="Contact: mailto:sec@example.com\nExpires: 2028-01-01T00:00:00Z",
+            final_scheme="https",
+            url="https://app.example.com/.well-known/security.txt",
+        ),
+    })
+
+    result = await PassiveHttpHygienePlugin(fetcher=fetcher).run(ctx)
+    by_check = {f.check_id: f for f in result.findings}
+    assert set(by_check.keys()) == {"MISSING_REFERRER_POLICY", "MISSING_PERMISSIONS_POLICY"}
+    assert by_check["MISSING_REFERRER_POLICY"].severity == "low"
+    assert by_check["MISSING_PERMISSIONS_POLICY"].severity == "info"
+
+    # Verify en/ckb/ar templates exist for both new header checks
+    for lang in ("en", "ckb", "ar"):
+        typed_lang: ReportLanguage = lang
+        check_ids = (
+            "MISSING_REFERRER_POLICY",
+            "MISSING_PERMISSIONS_POLICY",
+            "missing_security_txt",
+        )
+        for cid in check_ids:
+            triage = build_deterministic_fallback(
+                AITriageInput(
+                    plugin_id="passive_http_hygiene",
+                    check_id=cid,
+                    title=cid,
+                    severity="info",
+                    asset_value="https://app.example.com",
+                    location="https://app.example.com/",
+                    report_language=typed_lang,
+                )
+            )
+            assert len(triage.executive_summary) >= 30
+            assert len(triage.business_risk) >= 20
+
+
+async def test_passive_http_rfc9116_security_txt_fallback_and_spa_soft404_immunity() -> None:
+    ctx = _make_ctx()
+    base_headers = (
+        ("Strict-Transport-Security", "max-age=31536000"),
+        ("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'"),
+        ("X-Content-Type-Options", "nosniff"),
+        ("X-Frame-Options", "DENY"),
+        ("Referrer-Policy", "strict-origin-when-cross-origin"),
+        ("Feature-Policy", "geolocation 'none'"),
+    )
+
+    # 1. SPA returning 200 OK HTML on both /.well-known/security.txt and /security.txt MUST fail
+    spa_fetcher = _StubFetcher({
+        "https://app.example.com/": FetchedHTTPResponse(
+            status_code=200,
+            headers=base_headers,
+            body_preview="<!doctype html><html><body>SPA</body></html>",
+            final_scheme="https",
+            url="https://app.example.com/",
+        ),
+        "https://app.example.com/.well-known/security.txt": FetchedHTTPResponse(
+            status_code=200,
+            headers=(("Content-Type", "text/html; charset=utf-8"),),
+            body_preview="<!doctype html><html><body>Contact: fake html</body></html>",
+            final_scheme="https",
+            url="https://app.example.com/.well-known/security.txt",
+        ),
+        "https://app.example.com/security.txt": FetchedHTTPResponse(
+            status_code=200,
+            headers=(("Content-Type", "text/html; charset=utf-8"),),
+            body_preview="<!doctype html><html><body>SPA Fallback</body></html>",
+            final_scheme="https",
+            url="https://app.example.com/security.txt",
+        ),
+    })
+    res_spa = await PassiveHttpHygienePlugin(fetcher=spa_fetcher).run(ctx)
+    assert [f.check_id for f in res_spa.findings] == ["missing_security_txt"]
+
+    # 2. Valid RFC 9116 Contact: on /security.txt fallback passes cleanly (0 findings)
+    fb_fetcher = _StubFetcher({
+        "https://app.example.com/": FetchedHTTPResponse(
+            status_code=200,
+            headers=base_headers,
+            body_preview="<html>ok</html>",
+            final_scheme="https",
+            url="https://app.example.com/",
+        ),
+        "https://app.example.com/.well-known/security.txt": FetchedHTTPResponse(
+            status_code=404,
+            headers=(("Content-Type", "text/plain"),),
+            body_preview="Not Found",
+            final_scheme="https",
+            url="https://app.example.com/.well-known/security.txt",
+        ),
+        "https://app.example.com/security.txt": FetchedHTTPResponse(
+            status_code=200,
+            headers=(("Content-Type", "text/plain"),),
+            body_preview="Contact: https://example.com/security\nPreferred-Languages: en",
+            final_scheme="https",
+            url="https://app.example.com/security.txt",
+        ),
+    })
+    res_fb = await PassiveHttpHygienePlugin(fetcher=fb_fetcher).run(ctx)
+    assert res_fb.findings == ()

@@ -1224,6 +1224,113 @@ _TEMPLATES: dict[tuple[str, str], _FallbackTemplate] = {
             "location ~* \\.map$ { return 404; }"
         ),
     ),
+    ("web_app_surface", "OPEN_DIRECTORY_LISTING_EXPOSED"): _FallbackTemplate(
+        executive_summary=(
+            "A web directory returns an interactive auto-indexed file listing, allowing "
+            "unauthenticated users to browse all hosted files, backups, or key material."
+        ),
+        business_risk=(
+            "Open directory listings expose internal archives, encryption keys, log files, "
+            "and sensitive customer uploads that were never meant to be discoverable."
+        ),
+        false_positive_prob=0.02,
+        false_positive_reason=(
+            "Soft-404-verified 200 OK response matched an auto-index or serve-index listing "
+            "signature."
+        ),
+        remediation_steps=(
+            "Disable directory auto-indexing across your web server or reverse proxy "
+            "(Nginx 'autoindex off', Apache 'Options -Indexes').",
+            "Remove Express serve-index middleware or restrict it behind authentication.",
+            "Move encryption keys, backups, and operational logs outside public web roots.",
+        ),
+        code_fix_snippet=(
+            "# Nginx: disable autoindex and deny sensitive directories\n"
+            "autoindex off;\n"
+            "location ~* ^/(ftp|encryptionkeys|backup|logs)/ { deny all; return 404; }"
+        ),
+    ),
+    ("sensitive_exposure", "PROMETHEUS_METRICS_EXPOSED"): _FallbackTemplate(
+        executive_summary=(
+            "An unauthenticated Prometheus / OpenMetrics exposition endpoint (/metrics or "
+            "/actuator/prometheus) is publicly reachable on the internet."
+        ),
+        business_risk=(
+            "Public Prometheus telemetry exposes internal service topology, HTTP route names, "
+            "runtime versions, memory pressure, and operational counters useful for targeted "
+            "reconnaissance or denial-of-service planning."
+        ),
+        false_positive_prob=0.02,
+        false_positive_reason=(
+            "Non-HTML 200 OK response contained multiple verified '# HELP' and '# TYPE' "
+            "Prometheus metric family declarations."
+        ),
+        remediation_steps=(
+            "Bind the Prometheus metrics listener to a private internal port or loopback "
+            "interface unreachable from the public ingress.",
+            "Block public access to /metrics and /actuator/prometheus at your reverse proxy.",
+            "Require mTLS or bearer-token authentication for any external scraper.",
+        ),
+        code_fix_snippet=(
+            "# Nginx: restrict Prometheus metrics to internal RFC 1918 scrapers\n"
+            "location ~ ^/(metrics|actuator/prometheus)$ {\n"
+            "    allow 10.0.0.0/8;\n"
+            "    deny all;\n"
+            "}"
+        ),
+    ),
+    ("passive_http_hygiene", "MISSING_REFERRER_POLICY"): _FallbackTemplate(
+        executive_summary=(
+            "The application omits the Referrer-Policy HTTP security header or configures "
+            "the unsafe 'unsafe-url' policy on responses."
+        ),
+        business_risk=(
+            "Without a restrictive Referrer-Policy, browsers may transmit full internal URL "
+            "paths, password-reset tokens, or query parameters in the Referer header to "
+            "external third-party links and analytics scripts."
+        ),
+        false_positive_prob=0.03,
+        false_positive_reason=(
+            "Direct inspection of root HTTP response headers confirmed Referrer-Policy was "
+            "absent or set to 'unsafe-url'."
+        ),
+        remediation_steps=(
+            "Configure 'Referrer-Policy: strict-origin-when-cross-origin' (or 'no-referrer') "
+            "globally at your CDN, reverse proxy, or web framework.",
+            "Avoid placing sensitive tokens or PII in URL query strings.",
+            "Re-run a SecScan check to confirm the header is emitted on all routes.",
+        ),
+        code_fix_snippet=(
+            "# Nginx / Express / FastAPI\n"
+            'add_header Referrer-Policy "strict-origin-when-cross-origin" always;'
+        ),
+    ),
+    ("passive_http_hygiene", "MISSING_PERMISSIONS_POLICY"): _FallbackTemplate(
+        executive_summary=(
+            "The site does not emit a Permissions-Policy header restricting access to "
+            "powerful browser APIs such as camera, microphone, geolocation, or payment."
+        ),
+        business_risk=(
+            "Although informational on its own, omitting Permissions-Policy removes a "
+            "defense-in-depth browser restriction that limits blast radius if a third-party "
+            "widget or embedded iframe is compromised."
+        ),
+        false_positive_prob=0.03,
+        false_positive_reason=(
+            "Direct inspection of root HTTP response headers confirmed neither "
+            "Permissions-Policy nor Feature-Policy was present."
+        ),
+        remediation_steps=(
+            "Add a baseline Permissions-Policy header disabling unused browser hardware and "
+            "sensor capabilities.",
+            "Explicitly allow only the origins and features required by your web application.",
+            "Verify the header is sent alongside CSP and Referrer-Policy on HTML responses.",
+        ),
+        code_fix_snippet=(
+            "# Nginx: disable unused browser hardware APIs\n"
+            'add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;'
+        ),
+    ),
 }
 
 _LOCALIZED_SEVERITY: dict[ReportLanguage, dict[str, str]] = {
@@ -1469,6 +1576,22 @@ _LOCALIZED_CHECK_TITLES: dict[tuple[str, str], dict[str, str]] = {
     ("web_app_surface", "SENSITIVE_HTML_COMMENT_OR_SOURCEMAP"): {
         "ckb": "ئاشکرابوونی کۆمێنتی هەستیاری HTML یان پەڕگەی Source Map (.js.map) (CWE-540)",
         "ar": "انكشاف تعليقات HTML حساسة أو ملفات خريطة المصدر .js.map (CWE-540)",
+    },
+    ("web_app_surface", "OPEN_DIRECTORY_LISTING_EXPOSED"): {
+        "ckb": "ئاشکرابوونی لیستی پەڕگەکانی فۆڵدەری وێب (Open Directory Listing) (CWE-548)",
+        "ar": "انكشاف فهرسة المجلدات المفتوحة للعامة (Open Directory Listing) (CWE-548)",
+    },
+    ("sensitive_exposure", "PROMETHEUS_METRICS_EXPOSED"): {
+        "ckb": "ئاشکرابوونی خاڵی ئامارەکانی Prometheus (/metrics) بێ پشتڕاستکردنەوە (CWE-200)",
+        "ar": "انكشاف نقطة مقاييس Prometheus (/metrics) دون مصادقة (CWE-200)",
+    },
+    ("passive_http_hygiene", "MISSING_REFERRER_POLICY"): {
+        "ckb": "نەبوونی یان لاوازی هێدەری Referrer-Policy (CWE-200)",
+        "ar": "غياب أو ضعف ترويسة Referrer-Policy الأمنية (CWE-200)",
+    },
+    ("passive_http_hygiene", "MISSING_PERMISSIONS_POLICY"): {
+        "ckb": "نەبوونی هێدەری Permissions-Policy بۆ کۆنترۆڵکردنی تواناکانی وێبگەڕ (CWE-693)",
+        "ar": "غياب ترويسة Permissions-Policy لتقييد صلاحيات المتصفح (CWE-693)",
     },
 }
 
@@ -2033,6 +2156,47 @@ _LOCALIZED_BUSINESS_RISK: dict[tuple[str, str], dict[str, str]] = {
         "ar": (
             "تُمكّن ملفات .js.map المكشوفة المهاجمين من إعادة بناء الشيفرة المصدرية للواجهة "
             "الأمامية، بينما تكشف تعليقات HTML الحساسة مسارات داخلية وتفاصيل تطوير غير مقصودة."
+        ),
+    },
+    ("web_app_surface", "OPEN_DIRECTORY_LISTING_EXPOSED"): {
+        "ckb": (
+            "لیستی کراوەی فۆڵدەر ڕێگە بە سەردانکەرانی بێ مۆڵەت دەدات هەموو پەڕگە شاراوەکان، "
+            "کلیلەکانی کۆدکردن، یان پاشەکەوتەکان ببینن و دایانبەزێنن."
+        ),
+        "ar": (
+            "تتيح فهرسة المجلدات المفتوحة للمهاجمين استعراض وتنزيل الملفات الحساسة والنسخ "
+            "الاحتياطية ومفاتيح التشفير والسجلات المخزّنة داخل الدليل المكشوف."
+        ),
+    },
+    ("sensitive_exposure", "PROMETHEUS_METRICS_EXPOSED"): {
+        "ckb": (
+            "ئاشکرابوونی /metricsـی Prometheus زانیاری وردی ناوخۆیی وەک ناوی خاڵەکانی API، "
+            "بەکارهێنانی یادگە و وەشانی سیستەم دەداتە هێرشبەران لە قۆناغی کۆکردنەوەی زانیاریدا."
+        ),
+        "ar": (
+            "يكشف وصول غير المصادق عليهم إلى مقاييس Prometheus عن بنية الخدمات الداخلية "
+            "ومسارات التطبيق وإصدارات التشغيل ومؤشرات الأداء بما يساعد في الاستطلاع."
+        ),
+    },
+    ("passive_http_hygiene", "MISSING_REFERRER_POLICY"): {
+        "ckb": (
+            "بەبێ Referrer-Policy، وێبگەڕەکان دەکرێت ناونیشانی تەواوی ناوخۆیی یان پارامیتەرە "
+            "هەستیارەکانی URL لە هێدەری Referer بنێرن بۆ ماڵپەڕە دەرەکییەکان."
+        ),
+        "ar": (
+            "بدون ترويسة Referrer-Policy مقيّدة قد تسرّب المتصفحات المسارات الداخلية ومعاملات "
+            "الروابط الحساسة ضمن ترويسة Referer إلى مواقع خارجية."
+        ),
+    },
+    ("passive_http_hygiene", "MISSING_PERMISSIONS_POLICY"): {
+        "ckb": (
+            "ئەم تێبینییە زانیارییە و بە تەنیا هەڕەشەی ڕاستەوخۆ نییە، بەڵام دانانی "
+            "Permissions-Policy چینێکی زیادەی بەرگری دروست دەکات دژی بەکارهێنانی کامێرا یان "
+            "شوێنپێ لە لایەن سکریپتی دەرەکییەوە."
+        ),
+        "ar": (
+            "تُعد هذه الملاحظة معلوماتية لتحسين الدفاع بالعمق، إذ يحدّ تفعيل Permissions-Policy "
+            "من وصول الإطارات المضمّنة والسكربتات الخارجية إلى واجهات المتصفح الحساسة."
         ),
     },
 }

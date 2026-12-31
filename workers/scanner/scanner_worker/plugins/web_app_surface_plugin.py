@@ -49,12 +49,52 @@ from scanner_worker.urlnorm import normalize_url
 
 USER_AGENT = "SecScanBot/1.0 (+https://secscan.ai/responsible-scanning)"
 MAX_CRAWL_PAGES = 15
+MAX_DIR_PROBES = 12
 MAX_SURFACE_BODY_BYTES = 524_288  # 512 KiB (INV-10)
 MAX_SOURCEMAP_BYTES = 65_536
 MAX_SOURCEMAP_PROBES = 5
 MAX_CORS_API_PROBES = 4
 PLUGIN_TIMEOUT_BUDGET_SECONDS = 25.0
 CORS_PROBE_ORIGIN = "https://secscan-cors-probe.invalid"
+
+_CURATED_DIR_PATHS: tuple[str, ...] = (
+    "/ftp",
+    "/encryptionkeys",
+    "/backup",
+    "/logs",
+    "/uploads",
+    "/static/",
+)
+_SENSITIVE_DIR_KEYWORDS: tuple[str, ...] = (
+    "key",
+    "encryption",
+    "secret",
+    "backup",
+    "dump",
+    "log",
+    "private",
+    "ftp",
+    "config",
+    "db",
+)
+_REDIRECT_STATUSES = frozenset({301, 302, 307, 308})
+_ROBOTS_DISALLOW_RE = re.compile(r"(?im)^\s*Disallow\s*:\s*([^\s#]+)")
+_APACHE_NGINX_INDEX_RE = re.compile(
+    r"<(?:title|h1)\b[^>]*>\s*index\s+of\s*/",
+    re.IGNORECASE,
+)
+_PYTHON_DIR_LISTING_RE = re.compile(
+    r"<title\b[^>]*>\s*directory\s+listing\s+for\s*/",
+    re.IGNORECASE,
+)
+_SERVE_INDEX_TITLE_RE = re.compile(
+    r"<title\b[^>]*>\s*listing\s+directory\s*/",
+    re.IGNORECASE,
+)
+_SERVE_INDEX_DOM_RE = re.compile(
+    r"""(?:class\s*=\s*["'][^"']*view-tiles[^"']*["']|id\s*=\s*["']files["'])""",
+    re.IGNORECASE,
+)
 
 _API_PATH_PREFIXES = ("/api/", "/rest/", "/graphql", "/v1/", "/v2/", "/v3/")
 _API_DOCS_PROBE_PATHS: tuple[str, ...] = (
@@ -158,6 +198,7 @@ class _Soft404Baseline:
     body_sha256: str
     is_catchall_200: bool
     is_html: bool
+    has_dir_marker: bool = False
 
 
 @runtime_checkable
@@ -275,12 +316,20 @@ def _is_json_response(resp: SurfaceFetchResponse) -> bool:
 
 
 def _build_baseline(resp: SurfaceFetchResponse) -> _Soft404Baseline:
+    is_html = _is_html_response(resp)
+    has_dir_marker = False
+    if resp.status_code == 200 and is_html:
+        has_dir_marker = (
+            _match_directory_listing_marker(resp.body.decode("utf-8", errors="replace"))
+            is not None
+        )
     return _Soft404Baseline(
         status_code=resp.status_code,
         body_len=len(resp.body),
         body_sha256=hashlib.sha256(resp.body).hexdigest(),
         is_catchall_200=(resp.status_code == 200),
-        is_html=_is_html_response(resp),
+        is_html=is_html,
+        has_dir_marker=has_dir_marker,
     )
 
 
@@ -533,6 +582,54 @@ def _is_valid_sourcemap_v3(body: bytes) -> tuple[bool, int]:
     if not isinstance(sources, list):
         return (False, 0)
     return (True, len(sources))
+
+
+def _match_directory_listing_marker(html: str) -> tuple[str, int] | None:
+    """Return (matched_marker, listed_entry_count) for verified autoindex/serve-index pages."""
+    link_count = len(_A_HREF_RE.findall(html))
+    if _APACHE_NGINX_INDEX_RE.search(html) is not None:
+        return ("index_of_autoindex", link_count)
+    if _PYTHON_DIR_LISTING_RE.search(html) is not None:
+        return ("python_directory_listing", link_count)
+    if _SERVE_INDEX_TITLE_RE.search(html) is not None:
+        return ("express_serve_index", link_count)
+    if _SERVE_INDEX_DOM_RE.search(html) is not None and link_count >= 1:
+        return ("express_serve_index_dom", link_count)
+    return None
+
+
+def _is_sensitive_directory_path(path: str) -> bool:
+    lower = path.lower()
+    return any(kw in lower for kw in _SENSITIVE_DIR_KEYWORDS)
+
+
+def _canonical_dir_key(path: str) -> str:
+    stripped = path.strip().rstrip("/")
+    return stripped.lower() if stripped else "/"
+
+
+def _is_trailing_slash_same_origin_redirect(
+    *,
+    location: str,
+    original_url: str,
+    original_path: str,
+    scheme: str,
+    host: str,
+    port: int,
+) -> str | None:
+    """Allow at most one trailing-slash same-origin redirect (e.g. /ftp -> /ftp/)."""
+    target_path = _resolve_same_origin_path(
+        location,
+        current_url=original_url,
+        expected_scheme=scheme,
+        expected_host=host,
+        expected_port=port,
+    )
+    if target_path is None:
+        return None
+    if not original_path.endswith("/") and target_path == f"{original_path}/":
+        return target_path
+    return None
 
 
 class WebAppSurfacePlugin(BaseScannerPlugin):
@@ -1027,6 +1124,134 @@ class WebAppSurfacePlugin(BaseScannerPlugin):
                 )
             )
 
+    async def _probe_open_directories(
+        self,
+        *,
+        robots_disallow_paths: list[str],
+        base_url: str,
+        scheme: Literal["https", "http"],
+        host: str,
+        port: int,
+        ip_address: str,
+        baseline: _Soft404Baseline | None,
+        ctx: PluginContext,
+        deadline: float,
+        findings: list[UnifiedFinding],
+    ) -> None:
+        """Passively detect open directory listings (INV-01/INV-06: zero file downloads)."""
+        candidates: list[str] = []
+        seen_keys: set[str] = set()
+        for raw_path in (*robots_disallow_paths, *_CURATED_DIR_PATHS):
+            clean = raw_path.strip()
+            if not clean.startswith("/") or clean == "/":
+                continue
+            key = _canonical_dir_key(clean)
+            if key in seen_keys:
+                continue
+            seen_keys.add(key)
+            candidates.append(clean)
+            if len(candidates) >= MAX_DIR_PROBES:
+                break
+
+        emitted_keys: set[str] = set()
+        for dir_path in candidates:
+            if time.monotonic() >= deadline - 0.5:
+                break
+            probe_url = f"{base_url}{dir_path}"
+            resp = await self._fetch(
+                url=probe_url,
+                host=host,
+                ip_address=ip_address,
+                ctx=ctx,
+                deadline=deadline,
+            )
+            if resp is None:
+                continue
+
+            effective_path = dir_path
+            effective_url = probe_url
+
+            # Follow at most ONE same-origin trailing-slash redirect (/ftp -> /ftp/)
+            if resp.status_code in _REDIRECT_STATUSES:
+                loc = _first_header(resp.headers, "location")
+                redirected_path = (
+                    _is_trailing_slash_same_origin_redirect(
+                        location=loc,
+                        original_url=probe_url,
+                        original_path=dir_path,
+                        scheme=scheme,
+                        host=host,
+                        port=port,
+                    )
+                    if loc
+                    else None
+                )
+                if redirected_path is None:
+                    continue
+                effective_path = redirected_path
+                effective_url = f"{base_url}{redirected_path}"
+                resp = await self._fetch(
+                    url=effective_url,
+                    host=host,
+                    ip_address=ip_address,
+                    ctx=ctx,
+                    deadline=deadline,
+                )
+                if resp is None:
+                    continue
+
+            if resp.status_code != 200:
+                continue
+            if baseline is not None and baseline.is_catchall_200:
+                if hashlib.sha256(resp.body).hexdigest() == baseline.body_sha256:
+                    continue
+                if baseline.has_dir_marker:
+                    continue
+
+            html = resp.body.decode("utf-8", errors="replace")
+            matched = _match_directory_listing_marker(html)
+            if matched is None:
+                continue
+
+            marker_name, listed_entry_count = matched
+            emit_key = _canonical_dir_key(effective_path)
+            if emit_key in emitted_keys:
+                continue
+            emitted_keys.add(emit_key)
+
+            is_sensitive = _is_sensitive_directory_path(effective_path)
+            severity: Severity = "high" if is_sensitive else "medium"
+            cvss = Decimal("7.5") if is_sensitive else Decimal("5.3")
+            findings.append(
+                UnifiedFinding(
+                    plugin_id=self.plugin_id,
+                    check_id="OPEN_DIRECTORY_LISTING_EXPOSED",
+                    asset_value=base_url,
+                    location=normalize_url(effective_url),
+                    title=(
+                        f"Sensitive Directory Listing Publicly Exposed ({effective_path})"
+                        if is_sensitive
+                        else f"Open Web Directory Listing Exposed ({effective_path})"
+                    ),
+                    severity=severity,
+                    cvss_score=cvss,
+                    cwe_id="CWE-548",
+                    owasp_category="A05:2021",
+                    evidence=redact_dict({
+                        "path": effective_path,
+                        "url": normalize_url(effective_url),
+                        "status_code": resp.status_code,
+                        "matched_marker": marker_name,
+                        "listed_entry_count": listed_entry_count,
+                    }),
+                    remediation_summary=(
+                        "Disable web server directory auto-indexing (Nginx autoindex off, "
+                        "Apache Options -Indexes, remove Express serve-index) and restrict "
+                        "access to sensitive directories."
+                    ),
+                )
+            )
+
     async def run(self, ctx: PluginContext) -> PluginResult:
         started_perf = time.perf_counter()
         deadline = time.monotonic() + self._budget_seconds
@@ -1088,6 +1313,7 @@ class WebAppSurfacePlugin(BaseScannerPlugin):
                     queue.append(path)
 
             # Seed routes from /robots.txt and /sitemap.xml
+            robots_disallow_paths: list[str] = []
             robots_resp = await self._fetch(
                 url=f"{base_url}/robots.txt",
                 host=host,
@@ -1106,6 +1332,16 @@ class WebAppSurfacePlugin(BaseScannerPlugin):
                     candidate = match.group(1).strip()
                     if candidate.startswith("/"):
                         _enqueue(candidate, current_url=f"{base_url}/robots.txt")
+                for dis_match in _ROBOTS_DISALLOW_RE.finditer(robots_text):
+                    raw_dis = dis_match.group(1).strip()
+                    if (
+                        raw_dis.startswith("/")
+                        and raw_dis != "/"
+                        and "*" not in raw_dis
+                        and "$" not in raw_dis
+                        and "?" not in raw_dis
+                    ):
+                        robots_disallow_paths.append(raw_dis)
 
             sitemap_resp = await self._fetch(
                 url=f"{base_url}/sitemap.xml",
@@ -1157,34 +1393,40 @@ class WebAppSurfacePlugin(BaseScannerPlugin):
 
                 if resp.status_code == 200 and _is_html_response(resp):
                     html = resp.body.decode("utf-8", errors="replace")
-                    self._inspect_html_surface(
-                        resp,
-                        scheme=scheme,
-                        asset_url=base_url,
-                        seen_insecure_locs=seen_insecure_locs,
-                        seen_comment_findings=seen_comment_findings,
-                        findings=findings,
-                    )
-                    for ref in _extract_attr_values(_A_HREF_RE, html):
-                        _enqueue(ref, current_url=page_url)
-                    for form_m in _FORM_TAG_RE.finditer(html):
-                        act_m = _FORM_ACTION_ATTR_RE.search(form_m.group(1))
-                        if act_m is not None:
-                            act = act_m.group(1) or act_m.group(2) or act_m.group(3) or ""
-                            _enqueue(act, current_url=page_url)
-                    for ref in _extract_attr_values(_LINK_HREF_RE, html):
-                        _enqueue(ref, current_url=page_url)
-                    for script_ref in _extract_attr_values(_SCRIPT_SRC_RE, html):
-                        script_path = _resolve_same_origin_path(
-                            script_ref,
-                            current_url=page_url,
-                            expected_scheme=scheme,
-                            expected_host=host,
-                            expected_port=port,
+                    # INV-06 / Passive safety: NEVER crawl or download file links inside
+                    # an open directory listing (Apache/Nginx/Python/Express serve-index).
+                    if _match_directory_listing_marker(html) is None:
+                        self._inspect_html_surface(
+                            resp,
+                            scheme=scheme,
+                            asset_url=base_url,
+                            seen_insecure_locs=seen_insecure_locs,
+                            seen_comment_findings=seen_comment_findings,
+                            findings=findings,
                         )
-                        if script_path is not None and script_path not in discovered_scripts_set:
-                            discovered_scripts_set.add(script_path)
-                            discovered_scripts.append(script_path)
+                        for ref in _extract_attr_values(_A_HREF_RE, html):
+                            _enqueue(ref, current_url=page_url)
+                        for form_m in _FORM_TAG_RE.finditer(html):
+                            act_m = _FORM_ACTION_ATTR_RE.search(form_m.group(1))
+                            if act_m is not None:
+                                act = act_m.group(1) or act_m.group(2) or act_m.group(3) or ""
+                                _enqueue(act, current_url=page_url)
+                        for ref in _extract_attr_values(_LINK_HREF_RE, html):
+                            _enqueue(ref, current_url=page_url)
+                        for script_ref in _extract_attr_values(_SCRIPT_SRC_RE, html):
+                            script_path = _resolve_same_origin_path(
+                                script_ref,
+                                current_url=page_url,
+                                expected_scheme=scheme,
+                                expected_host=host,
+                                expected_port=port,
+                            )
+                            if (
+                                script_path is not None
+                                and script_path not in discovered_scripts_set
+                            ):
+                                discovered_scripts_set.add(script_path)
+                                discovered_scripts.append(script_path)
 
             # 3. API Docs / GraphQL exposure check (soft-404 immune, canonical URL deduped)
             seen_docs_norm: set[str] = set()
@@ -1267,6 +1509,21 @@ class WebAppSurfacePlugin(BaseScannerPlugin):
             if discovered_scripts and time.monotonic() < deadline - 0.5:
                 await self._probe_sourcemaps(
                     script_paths=discovered_scripts,
+                    base_url=base_url,
+                    scheme=scheme,
+                    host=host,
+                    port=port,
+                    ip_address=ip_address,
+                    baseline=baseline,
+                    ctx=ctx,
+                    deadline=deadline,
+                    findings=findings,
+                )
+
+            # 6. Passive open directory listing check (robots.txt Disallow + curated paths)
+            if time.monotonic() < deadline - 0.5:
+                await self._probe_open_directories(
+                    robots_disallow_paths=robots_disallow_paths,
                     base_url=base_url,
                     scheme=scheme,
                     host=host,

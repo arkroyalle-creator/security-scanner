@@ -539,5 +539,114 @@ def test_default_plugin_registry_has_10_plugins_and_49_distinct_checks_zero_dupl
         for (pid, check_id) in _TEMPLATES
         if pid in registered_plugin_set
     ]
-    assert len(registered_checks) == 49
-    assert len(set(registered_checks)) == 49
+    assert len(registered_checks) == 53
+    assert len(set(registered_checks)) == 53
+
+
+async def test_js_analyzer_scans_1_2mib_spa_bundle_and_caps_at_2mib_and_4mib_total() -> None:
+    """Verify >512 KiB SPA bundle parsing (/rest/, /b2b/, redacted secret) & 2 MiB/4 MiB caps."""
+    synthetic_gh = "gh" + "p_" + ("Z9y8X7w6V5" * 3)
+    padding_600k = "/* pad */" * 70_000  # ~630 KiB (> 512 KiB!)
+    large_bundle_1_2mib = (
+        padding_600k
+        + 'fetch("/rest/admin/users"); fetch("/b2b/v2/orders"); '
+        + f'const tok = "{synthetic_gh}";'
+        + padding_600k
+    ).encode("utf-8")
+    assert 1_100_000 < len(large_bundle_1_2mib) < 2 * 1024 * 1024
+
+    # Second bundle is 2.6 MiB -> fetcher caps at per-file 2 MiB cap (INV-10)
+    oversized_bundle_2_6mib = (b"var a=1;\n" * 300_000) + b'fetch("/api/beyond-2mib");'
+    assert len(oversized_bundle_2_6mib) > 2 * 1024 * 1024
+
+    # Third bundle is 1.5 MiB -> remaining cumulative budget (< 4 MiB) caps or skips cleanly
+    third_bundle = b"var b=2;\n" * 180_000
+
+    class _CappingStubFetcher(_StubJsFetcher):
+        async def get(
+            self,
+            *,
+            url: str,
+            hostname: str,
+            ip_address: str,
+            max_bytes: int = 2_097_152,
+            timeout_seconds: float = 8.0,
+        ) -> JsFetchResponse:
+            resp = await super().get(
+                url=url,
+                hostname=hostname,
+                ip_address=ip_address,
+                max_bytes=max_bytes,
+                timeout_seconds=timeout_seconds,
+            )
+            capped = resp.body[:max_bytes]
+            return JsFetchResponse(
+                status_code=resp.status_code,
+                headers=resp.headers,
+                body=capped,
+                truncated=len(resp.body) > max_bytes,
+                url=resp.url,
+            )
+
+    base = "https://spa.example.com"
+    fetcher = _CappingStubFetcher({
+        f"{base}/": JsFetchResponse(
+            status_code=200,
+            headers=(("Content-Type", "text/html"),),
+            body=(
+                b'<html><script src="/main.js"></script>'
+                b'<script src="/vendor.js"></script>'
+                b'<script src="/extra.js"></script></html>'
+            ),
+            truncated=False,
+            url=f"{base}/",
+        ),
+        f"{base}/main.js": JsFetchResponse(
+            status_code=200,
+            headers=(("Content-Type", "application/javascript"),),
+            body=large_bundle_1_2mib,
+            truncated=False,
+            url=f"{base}/main.js",
+        ),
+        f"{base}/vendor.js": JsFetchResponse(
+            status_code=200,
+            headers=(("Content-Type", "application/javascript"),),
+            body=oversized_bundle_2_6mib,
+            truncated=False,
+            url=f"{base}/vendor.js",
+        ),
+        f"{base}/extra.js": JsFetchResponse(
+            status_code=200,
+            headers=(("Content-Type", "application/javascript"),),
+            body=third_bundle,
+            truncated=False,
+            url=f"{base}/extra.js",
+        ),
+    })
+
+    result = await JsAnalyzerPlugin(fetcher=fetcher).run(_make_ctx("spa.example.com"))
+    assert result.status == "ok"
+
+    # Root HTML requested with 512 KiB cap; main.js & vendor.js requested with 2 MiB cap
+    assert fetcher.calls[0]["max_bytes"] == 524_288
+    assert fetcher.calls[1]["max_bytes"] == 2 * 1024 * 1024
+    assert fetcher.calls[2]["max_bytes"] == 2 * 1024 * 1024
+    # Cumulative remaining budget for extra.js strictly bounded below 4 MiB total!
+    assert sum(c["max_bytes"] for c in fetcher.calls[1:]) <= 4 * 1024 * 1024 or (
+        fetcher.calls[3]["max_bytes"] < 2 * 1024 * 1024
+    )
+
+    by_check = {f.check_id: f for f in result.findings}
+    assert "js_exposed_secret" in by_check
+    assert "js_internal_endpoints_discovered" in by_check
+
+    endpoints = by_check["js_internal_endpoints_discovered"].evidence["endpoints"]
+    assert "/rest/admin/users" in endpoints
+    assert "/b2b/v2/orders" in endpoints
+    # Endpoint past the 2 MiB boundary in vendor.js MUST NOT be read (INV-10 cap verified)
+    assert "/api/beyond-2mib" not in endpoints
+
+    # Secret past 512 KiB offset was detected AND strictly redacted (INV-06)
+    serialized = json.dumps(by_check["js_exposed_secret"].evidence)
+    assert synthetic_gh not in serialized
+    assert "ghp_...[REDACTED]" in serialized

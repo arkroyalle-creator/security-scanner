@@ -42,6 +42,9 @@ USER_AGENT = "SecScan-ScannerWorker/1.0 (+https://secscan.io/responsible-scannin
 MAX_SCRIPTS_PER_HOST = 5
 MAX_SECRET_MATCHES_PER_SCRIPT = 10
 MAX_ENDPOINTS_PER_HOST = 25
+HTML_PAGE_MAX_BYTES = 524_288  # 512 KiB for HTML root responses (INV-10)
+JS_BUNDLE_MAX_BYTES = 2 * 1024 * 1024  # 2 MiB per large SPA JS bundle (INV-10)
+JS_SCAN_TOTAL_MAX_BYTES = 4 * 1024 * 1024  # 4 MiB cumulative JS budget per scan (INV-10)
 MAX_SOURCEMAP_BYTES = 65_536
 _SOURCEMAP_TAIL_BYTES = 4096
 
@@ -54,7 +57,7 @@ _SOURCEMAP_DIRECTIVE_RE = re.compile(
     re.IGNORECASE,
 )
 _API_ENDPOINT_RE = re.compile(
-    r"""["'`](/(?:api/v\d+/[A-Za-z0-9._/{}-]+|api/[A-Za-z0-9._/{}-]{2,}|graphql(?:/[A-Za-z0-9._-]+)?|internal/[A-Za-z0-9._/{}-]+|admin/[A-Za-z0-9._/{}-]+)(?:[?#][^"'`\s]*)?)["'`]"""
+    r"""["'`](/(?:api/v\d+/[A-Za-z0-9._/{}-]+|api/[A-Za-z0-9._/{}-]{2,}|rest/[A-Za-z0-9._/{}-]{2,}|b2b/[A-Za-z0-9._/{}-]{2,}|graphql(?:/[A-Za-z0-9._-]+)?|internal/[A-Za-z0-9._/{}-]+|admin/[A-Za-z0-9._/{}-]+)(?:[?#][^"'`\s]*)?)["'`]"""
 )
 
 # High-confidence secret patterns assembled via concatenation (PUSH_PROTECTION_CLEAN).
@@ -486,7 +489,7 @@ class JsAnalyzerPlugin(BaseScannerPlugin):
         root_resp = await self._safe_fetch(
             url=root_url,
             ctx=ctx,
-            max_bytes=DEFAULT_MAX_RESPONSE_BYTES,
+            max_bytes=HTML_PAGE_MAX_BYTES,
         )
         if root_resp is None or root_resp.status_code >= 400:
             duration_ms = max(0, int((time.perf_counter() - started) * 1000))
@@ -510,15 +513,21 @@ class JsAnalyzerPlugin(BaseScannerPlugin):
         findings: list[UnifiedFinding] = []
         discovered_endpoints: set[str] = set()
         endpoint_sources: list[str] = []
+        total_js_bytes_read = 0
 
         for script_url in script_urls:
+            remaining_scan_budget = JS_SCAN_TOTAL_MAX_BYTES - total_js_bytes_read
+            if remaining_scan_budget <= 0:
+                break
+            per_script_cap = min(JS_BUNDLE_MAX_BYTES, remaining_scan_budget)
             js_resp = await self._safe_fetch(
                 url=script_url,
                 ctx=ctx,
-                max_bytes=DEFAULT_MAX_RESPONSE_BYTES,
+                max_bytes=per_script_cap,
             )
             if js_resp is None or js_resp.status_code != 200:
                 continue
+            total_js_bytes_read += len(js_resp.body)
 
             js_text = js_resp.body.decode("utf-8", errors="replace")
 

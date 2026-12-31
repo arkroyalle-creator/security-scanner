@@ -154,14 +154,24 @@
     }
     .remediation-steps ol,
     ol.steps {
-      margin: 0.4rem 0 0.8rem 0;
-      padding-inline-start: 1.4rem;
+      margin: 6px 0 10px 0;
+      padding-inline-start: 22px;
       padding-inline-end: 0;
       list-style-position: outside;
     }
+    html[dir="ltr"] .remediation-steps ol,
+    html[dir="ltr"] ol.steps {
+      padding-left: 22px;
+      padding-right: 0;
+    }
+    html[dir="rtl"] .remediation-steps ol,
+    html[dir="rtl"] ol.steps {
+      padding-right: 22px;
+      padding-left: 0;
+    }
     .remediation-steps li,
     ol.steps li {
-      margin-bottom: 0.35rem;
+      margin-bottom: 4px;
       line-height: 1.65;
     }
     pre,

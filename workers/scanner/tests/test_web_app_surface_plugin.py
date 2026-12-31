@@ -33,6 +33,7 @@ _NEW_CHECK_IDS: tuple[str, ...] = (
     "API_DOCS_OR_GRAPHQL_EXPOSED",
     "INSECURE_FORM_OR_MIXED_CONTENT",
     "SENSITIVE_HTML_COMMENT_OR_SOURCEMAP",
+    "OPEN_DIRECTORY_LISTING_EXPOSED",
 )
 
 
@@ -288,6 +289,7 @@ async def test_spa_soft_404_catchall_produces_zero_docs_or_sourcemap_false_posit
     assert "API_DOCS_OR_GRAPHQL_EXPOSED" not in check_ids
     assert "SENSITIVE_HTML_COMMENT_OR_SOURCEMAP" not in check_ids
     assert "CSP_WEAK_DIRECTIVES" not in check_ids
+    assert "OPEN_DIRECTORY_LISTING_EXPOSED" not in check_ids
 
 
 async def test_cleartext_http_password_form_triggers_insecure_form_finding() -> None:
@@ -354,7 +356,7 @@ def test_strict_csp_yields_zero_weaknesses() -> None:
 
 
 @pytest.mark.parametrize("lang", ["en", "ckb", "ar"])
-def test_all_7_web_app_surface_check_ids_have_en_ckb_ar_templates(lang: ReportLanguage) -> None:
+def test_all_8_web_app_surface_check_ids_have_en_ckb_ar_templates(lang: ReportLanguage) -> None:
     for check_id in _NEW_CHECK_IDS:
         key = ("web_app_surface", check_id)
         assert key in _TEMPLATES
@@ -378,3 +380,92 @@ def test_all_7_web_app_surface_check_ids_have_en_ckb_ar_templates(lang: ReportLa
         assert len(fallback.executive_summary) >= 30
         assert len(fallback.business_risk) >= 20
         assert len(fallback.remediation_steps) >= 1
+
+
+async def test_open_directory_listing_apache_express_robots_and_no_file_downloads() -> None:
+    robots_body = b"User-agent: *\nDisallow: /encryptionkeys\nDisallow: /ftp\n"
+    serve_index_ftp = (
+        b"<!doctype html><html><head><title>listing directory /ftp</title></head>"
+        b'<body><ul id="files" class="view-tiles">'
+        b'<li><a href="/ftp/acquisitions.md">acquisitions.md</a></li>'
+        b'<li><a href="/ftp/coupons_2013.md.bak">coupons_2013.md.bak</a></li>'
+        b"</ul></body></html>"
+    )
+    serve_index_keys = (
+        b"<!doctype html><html><head><title>listing directory /encryptionkeys</title></head>"
+        b'<body><ul id="files"><li><a href="/encryptionkeys/jwt.pub">jwt.pub</a></li></ul>'
+        b"</body></html>"
+    )
+    apache_static = (
+        b"<!doctype html><html><head><title>Index of /static/</title></head>"
+        b"<body><h1>Index of /static/</h1>"
+        b'<a href="logo.png">logo.png</a><a href="bundle.js">bundle.js</a>'
+        b"</body></html>"
+    )
+
+    fetcher = _MockSurfaceFetcher(
+        routes={
+            "/": (200, [("Content-Type", "text/html")], b"<html><body>Home</body></html>"),
+            "/robots.txt": (200, [("Content-Type", "text/plain")], robots_body),
+            "/ftp": (301, [("Location", "/ftp/")], b""),
+            "/ftp/": (200, [("Content-Type", "text/html")], serve_index_ftp),
+            "/encryptionkeys": (200, [("Content-Type", "text/html")], serve_index_keys),
+            "/static/": (200, [("Content-Type", "text/html")], apache_static),
+        }
+    )
+
+    plugin = WebAppSurfacePlugin(fetcher=fetcher)
+    res = await plugin.run(_make_ctx())
+    assert res.status == "ok"
+
+    dir_findings = [f for f in res.findings if f.check_id == "OPEN_DIRECTORY_LISTING_EXPOSED"]
+    assert len(dir_findings) == 3
+
+    by_path = {str(f.evidence["path"]).rstrip("/"): f for f in dir_findings}
+    assert by_path["/ftp"].severity == "high"
+    assert by_path["/ftp"].cwe_id == "CWE-548"
+    assert by_path["/ftp"].evidence["listed_entry_count"] == 2
+    assert by_path["/encryptionkeys"].severity == "high"
+    assert by_path["/encryptionkeys"].evidence["listed_entry_count"] == 1
+    assert by_path["/static"].severity == "medium"
+    assert by_path["/static"].evidence["matched_marker"] == "index_of_autoindex"
+    assert by_path["/static"].evidence["listed_entry_count"] == 2
+
+    # INV-06/Passive guarantee: listed files inside /ftp and /encryptionkeys were NEVER fetched!
+    fetched_paths = {urlsplit(call[0]).path for call in fetcher.calls}
+    assert "/ftp/acquisitions.md" not in fetched_paths
+    assert "/ftp/coupons_2013.md.bak" not in fetched_paths
+    assert "/encryptionkeys/jwt.pub" not in fetched_paths
+
+
+async def test_open_directory_listing_not_suppressed_by_similar_size_spa_catchall() -> None:
+    """Real directory listings matching SPA soft-404 byte length must still be detected."""
+    serve_index_ftp = (
+        b"<!doctype html><html><head><title>listing directory /ftp</title></head>"
+        b'<body><ul id="files" class="view-tiles">'
+        b'<li><a href="/ftp/acquisitions.md">acquisitions.md</a></li>'
+        b"</ul>" + b"<!-- pad -->" * 40 + b"</body></html>"
+    )
+    # Build a 200 OK SPA catch-all shell with nearly identical byte length to /ftp
+    spa_shell = (
+        b"<!doctype html><html><head><title>Example SPA</title></head>"
+        b"<body><app-root></app-root>"
+        + b" " * max(0, len(serve_index_ftp) - 105)
+        + b"</body></html>"
+    )
+    robots_txt = b"User-agent: *\nDisallow: /ftp\n"
+    fetcher = _MockSurfaceFetcher(
+        routes={
+            "/": (200, [("Content-Type", "text/html")], spa_shell),
+            "/robots.txt": (200, [("Content-Type", "text/plain")], robots_txt),
+            "/ftp": (200, [("Content-Type", "text/html")], serve_index_ftp),
+        },
+        catchall=(200, [("Content-Type", "text/html")], spa_shell),
+    )
+
+    res = await WebAppSurfacePlugin(fetcher=fetcher).run(_make_ctx())
+    assert res.status == "ok"
+    dir_findings = [f for f in res.findings if f.check_id == "OPEN_DIRECTORY_LISTING_EXPOSED"]
+    assert len(dir_findings) == 1
+    assert dir_findings[0].evidence["path"] == "/ftp"
+    assert dir_findings[0].severity == "high"

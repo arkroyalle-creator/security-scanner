@@ -42,10 +42,18 @@ from scanner_worker.plugins.subfinder_plugin import is_in_scope_subdomain
 
 USER_AGENT = "SecScanBot/1.0 (+https://secscan.ai/responsible-scanning)"
 MAX_EXPOSURE_BODY_BYTES = 65_536
+MAX_PROMETHEUS_BODY_BYTES = 524_288  # 512 KiB (INV-10)
 MAX_EXPOSURE_HOSTS = 25
 MAX_ENV_KEY_NAMES = 15
+MAX_PROMETHEUS_SAMPLE_NAMES = 5
 
 _DS_STORE_MAGIC = b"\x00\x00\x00\x01Bud1"
+_PROM_HELP_RE = re.compile(r"^#\s+HELP\s+([a-zA-Z_:][a-zA-Z0-9_:]*)\s+", re.MULTILINE)
+_PROM_TYPE_RE = re.compile(
+    r"^#\s+TYPE\s+([a-zA-Z_:][a-zA-Z0-9_:]*)\s+"
+    r"(?:counter|gauge|histogram|summary|untyped|info|stateset)\b",
+    re.MULTILINE,
+)
 _GIT_REF_RE = re.compile(r"^ref:\s+refs/heads/[A-Za-z0-9._/-]+$")
 _GIT_SHA1_RE = re.compile(r"^[0-9a-f]{40}$")
 _DOTENV_LINE_RE = re.compile(r"^(?:export\s+)?([A-Z][A-Z0-9_]{2,})=(.+)$")
@@ -331,6 +339,7 @@ class SensitiveExposurePlugin(BaseScannerPlugin):
         host: str,
         ip_address: str,
         ctx: PluginContext,
+        max_bytes: int = MAX_EXPOSURE_BODY_BYTES,
     ) -> ExposureFetchResponse | None:
         if ctx.rate_limiter is not None:
             await ctx.rate_limiter.acquire()
@@ -339,7 +348,7 @@ class SensitiveExposurePlugin(BaseScannerPlugin):
                 url=url,
                 hostname=host,
                 ip_address=ip_address,
-                max_bytes=MAX_EXPOSURE_BODY_BYTES,
+                max_bytes=max_bytes,
                 timeout_seconds=min(ctx.timeout_seconds, 8.0),
             )
         except (httpx.HTTPError, OSError, TimeoutError):
@@ -638,6 +647,59 @@ class SensitiveExposurePlugin(BaseScannerPlugin):
             ),
         )
 
+    def _check_prometheus_metrics(
+        self,
+        resp: ExposureFetchResponse,
+        baseline: Soft404Baseline | None,
+        *,
+        path: str,
+        asset_url: str,
+        location: str,
+    ) -> UnifiedFinding | None:
+        """Detect unauthenticated Prometheus / OpenMetrics exposition (INV-06: names only)."""
+        if resp.status_code != 200 or is_soft_404_match(resp, baseline) or is_html_response(resp):
+            return None
+        mime = _content_type_mime(resp.headers)
+        if mime in {"text/html", "application/xhtml+xml", "application/json"}:
+            return None
+
+        text = resp.body.decode("utf-8", errors="replace")
+        help_names: list[str] = []
+        seen_help: set[str] = set()
+        for match in _PROM_HELP_RE.finditer(text):
+            name = match.group(1)
+            if name not in seen_help:
+                seen_help.add(name)
+                help_names.append(name)
+
+        type_names = {match.group(1) for match in _PROM_TYPE_RE.finditer(text)}
+        metric_families = [name for name in help_names if name in type_names]
+        if len(metric_families) < 2:
+            return None
+
+        return UnifiedFinding(
+            plugin_id=self.plugin_id,
+            check_id="PROMETHEUS_METRICS_EXPOSED",
+            asset_value=asset_url,
+            location=location,
+            title=f"Unauthenticated Prometheus Metrics Endpoint Exposed ({path})",
+            severity="medium",
+            cvss_score=Decimal("5.3"),
+            cwe_id="CWE-200",
+            owasp_category="A05:2021",
+            evidence=redact_dict({
+                "path": path,
+                "url": location,
+                "status_code": resp.status_code,
+                "metric_family_count": len(metric_families),
+                "sample_metric_names": metric_families[:MAX_PROMETHEUS_SAMPLE_NAMES],
+            }),
+            remediation_summary=(
+                "Restrict Prometheus /metrics and /actuator/prometheus endpoints to internal "
+                "monitoring networks or require strong authentication at the reverse proxy."
+            ),
+        )
+
     async def _scan_single_host(
         self,
         *,
@@ -664,7 +726,16 @@ class SensitiveExposurePlugin(BaseScannerPlugin):
         probe_plan: tuple[
             tuple[
                 str,
-                Literal["git", "dotenv", "actuator", "pprof", "phpinfo", "apache", "ds_store"],
+                Literal[
+                    "git",
+                    "dotenv",
+                    "actuator",
+                    "pprof",
+                    "phpinfo",
+                    "apache",
+                    "ds_store",
+                    "prometheus",
+                ],
             ],
             ...,
         ] = (
@@ -675,15 +746,21 @@ class SensitiveExposurePlugin(BaseScannerPlugin):
             ("/phpinfo.php", "phpinfo"),
             ("/server-status", "apache"),
             ("/.DS_Store", "ds_store"),
+            ("/metrics", "prometheus"),
+            ("/actuator/prometheus", "prometheus"),
         )
 
         for path, kind in probe_plan:
             probe_url = f"{base_url}{path}"
+            probe_cap = (
+                MAX_PROMETHEUS_BODY_BYTES if kind == "prometheus" else MAX_EXPOSURE_BODY_BYTES
+            )
             resp = await self._probe(
                 url=probe_url,
                 host=host,
                 ip_address=ip_address,
                 ctx=ctx,
+                max_bytes=probe_cap,
             )
             if resp is None or resp.status_code != 200:
                 continue
@@ -716,6 +793,10 @@ class SensitiveExposurePlugin(BaseScannerPlugin):
             elif kind == "ds_store":
                 finding = self._check_ds_store(
                     resp, baseline, asset_url=base_url, location=probe_url
+                )
+            elif kind == "prometheus":
+                finding = self._check_prometheus_metrics(
+                    resp, baseline, path=path, asset_url=base_url, location=probe_url
                 )
 
             if finding is not None:

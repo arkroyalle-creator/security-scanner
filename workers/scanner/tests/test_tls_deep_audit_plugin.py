@@ -496,5 +496,5 @@ def test_registry_audit_has_10_plugins_and_49_distinct_checks_zero_duplicates() 
         "web_app_surface",
     }
     checks = [cid for (pid, cid) in _TEMPLATES if pid in set(plugin_ids)]
-    assert len(checks) == 49
-    assert len(set(checks)) == 49
+    assert len(checks) == 53
+    assert len(set(checks)) == 53

@@ -127,7 +127,8 @@ def test_rtl_pdf_header_bdi_separation_logical_list_css_and_zero_fetches(
     assert '<bdi dir="auto">Acme Security Demo</bdi>' in html
     assert '<span class="title-sep" aria-hidden="true">&mdash;</span>' in html
     assert '<bdi dir="ltr">mock-target</bdi>' in html
-    assert "padding-inline-start: 1.4rem;" in html
+    assert "padding-inline-start: 22px;" in html
+    assert "list-style-position: outside;" in html
     assert "margin-inline: 0.4em;" in html
     assert '<bdi dir="ltr">Set-Cookie</bdi>' in html
     assert '<bdi dir="ltr">/.well-known/security.txt</bdi>' in html
@@ -150,14 +151,14 @@ def test_rtl_pdf_header_bdi_separation_logical_list_css_and_zero_fetches(
 
 
 @pytest.mark.parametrize("lang", ["en", "ckb", "ar"])
-def test_all_49_registered_checks_have_non_empty_check_specific_business_risk(
+def test_all_53_registered_checks_have_non_empty_check_specific_business_risk(
     lang: ReportLanguage,
 ) -> None:
     plugin_ids = {p.plugin_id for p in build_default_plugins()}
     registered_keys = [
         (pid, cid) for (pid, cid) in _TEMPLATES if pid in plugin_ids
     ]
-    assert len(registered_keys) == 49
+    assert len(registered_keys) == 53
 
     for pid, cid in registered_keys:
         if lang in ("ckb", "ar"):
@@ -308,3 +309,74 @@ async def test_mock_target_serves_enriched_routes_and_exercises_tech_and_js_plug
     discovered_paths = endpoint_finding.evidence.get("endpoints", [])
     assert "/api/v1/internal/status" in discovered_paths
     assert "/api/v1/reports/export" in discovered_paths
+
+
+@pytest.mark.parametrize("lang", ["en", "ckb", "ar"])
+def test_executive_pdf_ol_indentation_and_en_ckb_ar_zero_network_render(
+    tmp_path: Path,
+    lang: ReportLanguage,
+) -> None:
+    """Verify <ol> logical indentation CSS & zero-network PDF output in en, ckb, and ar."""
+    template_path = (
+        Path(__file__).resolve().parents[1]
+        / "scanner_worker"
+        / "reporting"
+        / "templates"
+        / "executive_report.html"
+    )
+    raw_template = template_path.read_text(encoding="utf-8")
+    assert "padding-inline-start: 22px;" in raw_template
+    assert "list-style-position: outside;" in raw_template
+    assert "|safe" not in raw_template
+    assert "http://" not in raw_template
+    assert "https://" not in raw_template
+
+    triaged = build_deterministic_fallback(
+        AITriageInput(
+            plugin_id="web_app_surface",
+            check_id="OPEN_DIRECTORY_LISTING_EXPOSED",
+            title="Open Directory Listing Exposed (/ftp/)",
+            severity="high",
+            asset_value="http://mock-target:8080",
+            location="http://mock-target:8080/ftp/",
+            cwe_id="CWE-548",
+            report_language=lang,
+        )
+    )
+    report = ExecutiveReportData(
+        organization_id=uuid.uuid4(),
+        organization_name="Acme Security Demo",
+        domain_hostname="mock-target",
+        scan_job_id=uuid.uuid4(),
+        generated_at=datetime.now(UTC),
+        report_language=lang,
+        security_score=72,
+        severity_counts={"critical": 0, "high": 1, "medium": 0, "low": 0, "info": 0, "total": 1},
+        executive_overview="Executive security posture summary.",
+        findings=[
+            ReportFindingEntry(
+                title="Open Directory Listing Exposed (/ftp/)",
+                severity="high",
+                plugin_id="web_app_surface",
+                target="http://mock-target:8080/ftp/",
+                cwe_id="CWE-548",
+                status="open",
+                executive_summary=triaged.executive_summary,
+                business_risk=triaged.business_risk,
+                remediation_steps=triaged.remediation_steps,
+                code_fix_snippet=triaged.code_fix_snippet,
+                evidence={"path": "/ftp/", "listed_entry_count": 3},
+            )
+        ],
+    )
+
+    fetcher = DenyAllURLFetcher()
+    built = build_executive_pdf(
+        report,
+        storage=LocalFileReportStorage(tmp_path),
+        url_fetcher=fetcher,
+    )
+    assert built.pdf_bytes.startswith(b"%PDF-")
+    assert built.file_size_bytes > 1000
+    assert fetcher.fetch_attempt_count == 0
+    assert built.blocked_fetch_attempts == 0

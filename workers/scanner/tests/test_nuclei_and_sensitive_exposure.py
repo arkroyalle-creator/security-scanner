@@ -67,8 +67,14 @@ def _make_ctx(
 
 
 class _StubExposureFetcher:
-    def __init__(self, responses: Mapping[str, ExposureFetchResponse]) -> None:
+    def __init__(
+        self,
+        responses: Mapping[str, ExposureFetchResponse],
+        *,
+        default_response: ExposureFetchResponse | None = None,
+    ) -> None:
         self._responses = dict(responses)
+        self._default_response = default_response
         self.requested_urls: list[str] = []
 
     async def get(
@@ -85,6 +91,14 @@ class _StubExposureFetcher:
             return self._responses[url]
         if "/__secscan_soft404_" in url and "__SOFT404__" in self._responses:
             return self._responses["__SOFT404__"]
+        if self._default_response is not None:
+            return ExposureFetchResponse(
+                status_code=self._default_response.status_code,
+                headers=self._default_response.headers,
+                body=self._default_response.body,
+                truncated=self._default_response.truncated,
+                url=url,
+            )
         return ExposureFetchResponse(
             status_code=404,
             headers=(("Content-Type", "text/plain"),),
@@ -553,7 +567,7 @@ async def test_sensitive_exposure_soft404_spa_fallback_yields_zero_false_positiv
     result = await plugin.run(_make_ctx())
     assert result.status == "ok"
     assert result.findings == ()
-    assert call_counter == 8  # 1 soft-404 baseline + 7 exposure paths
+    assert call_counter == 10  # 1 soft-404 baseline + 9 exposure paths
 
 
 async def test_sensitive_exposure_rejects_wrong_ds_store_magic_and_detects_detached_git() -> None:
@@ -712,7 +726,7 @@ def test_all_6_sensitive_exposure_templates_are_localized_and_distinct(
     assert len(seen_risks) == 6
 
 
-def test_build_26_plugin_registry_has_10_plugins_54_templates_zero_duplicates() -> None:
+def test_build_26_plugin_registry_has_10_plugins_58_templates_zero_duplicates() -> None:
     plugins = build_default_plugins()
     plugin_ids = [p.plugin_id for p in plugins]
     assert len(plugins) == 10
@@ -721,6 +735,88 @@ def test_build_26_plugin_registry_has_10_plugins_54_templates_zero_duplicates() 
     assert "web_app_surface" in plugin_ids
 
     registered_checks = [cid for (pid, cid) in _TEMPLATES if pid in set(plugin_ids)]
-    assert len(registered_checks) == 49
-    assert len(set(registered_checks)) == 49
-    assert len(_TEMPLATES) == 54
+    assert len(registered_checks) == 53
+    assert len(set(registered_checks)) == 53
+    assert len(_TEMPLATES) == 58
+
+
+async def test_prometheus_metrics_exposed_valid_and_html_soft404_immune() -> None:
+    base = "https://app.example.com"
+    tenant_label_val = "internal-" + "tenant-label-999"
+    prom_body = (
+        "# HELP process_cpu_seconds_total Total user and system CPU time spent in seconds.\n"
+        "# TYPE process_cpu_seconds_total counter\n"
+        f'process_cpu_seconds_total{{tenant="{tenant_label_val}"}} 42.5\n'
+        "# HELP http_requests_total Total HTTP requests handled.\n"
+        "# TYPE http_requests_total counter\n"
+        'http_requests_total{method="GET",code="200"} 1200\n'
+        "# HELP nodejs_heap_size_used_bytes Process heap size used.\n"
+        "# TYPE nodejs_heap_size_used_bytes gauge\n"
+        "nodejs_heap_size_used_bytes 51200000\n"
+    ).encode()
+
+    fetcher = _StubExposureFetcher({
+        f"{base}/metrics": ExposureFetchResponse(
+            status_code=200,
+            headers=(("Content-Type", "text/plain; version=0.0.4; charset=utf-8"),),
+            body=prom_body,
+            truncated=False,
+            url=f"{base}/metrics",
+        ),
+        f"{base}/actuator/prometheus": ExposureFetchResponse(
+            status_code=200,
+            headers=(("Content-Type", "text/html; charset=utf-8"),),
+            body=b"<!doctype html><html><body>SPA Shell</body></html>",
+            truncated=False,
+            url=f"{base}/actuator/prometheus",
+        ),
+    })
+
+    result = await SensitiveExposurePlugin(fetcher=fetcher).run(_make_ctx())
+    assert result.status == "ok"
+    prom_findings = [f for f in result.findings if f.check_id == "PROMETHEUS_METRICS_EXPOSED"]
+    assert len(prom_findings) == 1
+    pf = prom_findings[0]
+    assert pf.severity == "medium"
+    assert pf.cwe_id == "CWE-200"
+    assert pf.evidence["path"] == "/metrics"
+    assert pf.evidence["metric_family_count"] == 3
+    assert pf.evidence["sample_metric_names"] == [
+        "process_cpu_seconds_total",
+        "http_requests_total",
+        "nodejs_heap_size_used_bytes",
+    ]
+    # INV-06: raw metric label values MUST NEVER appear in evidence!
+    assert tenant_label_val not in json.dumps(pf.evidence)
+
+    # SPA soft-404 catch-all returning 200 OK HTML on /metrics emits 0 Prometheus findings
+    spa_fetcher = _StubExposureFetcher(
+        {},
+        default_response=ExposureFetchResponse(
+            status_code=200,
+            headers=(("Content-Type", "text/html"),),
+            body=b"<!doctype html><html><body><div id='app'></div></body></html>",
+            truncated=False,
+            url=f"{base}/metrics",
+        ),
+    )
+    spa_res = await SensitiveExposurePlugin(fetcher=spa_fetcher).run(_make_ctx())
+    assert [f for f in spa_res.findings if f.check_id == "PROMETHEUS_METRICS_EXPOSED"] == []
+
+
+@pytest.mark.parametrize("lang", ["en", "ckb", "ar"])
+def test_prometheus_metrics_template_exists_in_en_ckb_ar(lang: ReportLanguage) -> None:
+    res = build_deterministic_fallback(
+        AITriageInput(
+            plugin_id="sensitive_exposure",
+            check_id="PROMETHEUS_METRICS_EXPOSED",
+            title="Prometheus Metrics Exposed",
+            severity="medium",
+            asset_value="https://app.example.com",
+            location="https://app.example.com/metrics",
+            report_language=lang,
+        )
+    )
+    assert len(res.executive_summary) >= 30
+    assert len(res.business_risk) >= 20
+    assert len(res.remediation_steps) >= 1
