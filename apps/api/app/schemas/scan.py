@@ -36,6 +36,8 @@ class ScanJobResponse(BaseModel):
     organization_id: UUID
     domain_id: UUID
     trigger_type: str
+    source: str = "scanner"
+    engagement_ref: str | None = None
     status: str
     score: int | None
     findings_summary: dict[str, Any]

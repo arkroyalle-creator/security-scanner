@@ -1033,6 +1033,197 @@ _TEMPLATES: dict[tuple[str, str], _FallbackTemplate] = {
             "}"
         ),
     ),
+    ("web_app_surface", "CORS_MISCONFIG_REFLECTED_CREDENTIALS"): _FallbackTemplate(
+        executive_summary=(
+            "The web application reflects an untrusted Origin header (or 'null') in "
+            "Access-Control-Allow-Origin while Access-Control-Allow-Credentials: true is enabled."
+        ),
+        business_risk=(
+            "Any third-party website visited by an authenticated user can issue cross-origin "
+            "requests with the victim's cookies and read sensitive account data or API responses."
+        ),
+        false_positive_prob=0.03,
+        false_positive_reason=(
+            "Direct HTTP probe with an untrusted Origin confirmed reflected ACAO plus "
+            "Access-Control-Allow-Credentials: true."
+        ),
+        remediation_steps=(
+            "Replace dynamic Origin reflection with an explicit server-side allowlist of trusted "
+            "frontend origins.",
+            "Never allow the 'null' origin alongside Access-Control-Allow-Credentials: true.",
+            "Include 'Vary: Origin' when serving origin-specific CORS responses.",
+        ),
+        code_fix_snippet=(
+            "# Explicit CORS allowlist (Express / FastAPI)\n"
+            'ALLOWED_ORIGINS = {"https://app.yourdomain.com"}\n'
+            "if origin in ALLOWED_ORIGINS:\n"
+            '    response.headers["Access-Control-Allow-Origin"] = origin\n'
+            '    response.headers["Access-Control-Allow-Credentials"] = "true"\n'
+            '    response.headers["Vary"] = "Origin"'
+        ),
+    ),
+    ("web_app_surface", "CORS_WILDCARD_API_ENDPOINT"): _FallbackTemplate(
+        executive_summary=(
+            "A discovered JSON API endpoint responds with Access-Control-Allow-Origin: *, "
+            "permitting any external origin to read unauthenticated API responses."
+        ),
+        business_risk=(
+            "Wildcard CORS on JSON APIs exposes internal or user-contextual responses to "
+            "cross-site scripts and risks unintended data leakage if sensitive endpoints are "
+            "added under the same prefix."
+        ),
+        false_positive_prob=0.10,
+        false_positive_reason=(
+            "Direct GET probe on the JSON API path returned Access-Control-Allow-Origin: *."
+        ),
+        remediation_steps=(
+            "Audit whether this JSON endpoint is strictly public or should be restricted to "
+            "trusted frontend origins.",
+            "Replace Access-Control-Allow-Origin: * with an explicit origin allowlist.",
+            "Verify authentication and authorization controls do not rely on browser SOP alone.",
+        ),
+        code_fix_snippet=(
+            "# Nginx: restrict API CORS to your production web origin\n"
+            'add_header Access-Control-Allow-Origin "https://app.yourdomain.com" always;\n'
+            'add_header Vary "Origin" always;'
+        ),
+    ),
+    ("web_app_surface", "COOKIE_SECURITY_FLAGS_MISSING"): _FallbackTemplate(
+        executive_summary=(
+            "One or more HTTP Set-Cookie headers emitted across crawled web routes omit mandatory "
+            "security attributes (HttpOnly, Secure, or SameSite)."
+        ),
+        business_risk=(
+            "Session or authentication cookies missing HttpOnly, Secure, or SameSite are exposed "
+            "to JavaScript theft via XSS, cleartext network sniffing, or cross-site request "
+            "forgery (CSRF)."
+        ),
+        false_positive_prob=0.04,
+        false_positive_reason=(
+            "Direct Set-Cookie response headers lacked required security flags (values redacted)."
+        ),
+        remediation_steps=(
+            "Add HttpOnly to session and authentication cookies so JavaScript cannot read them.",
+            "Add Secure so browsers only transmit the cookie over encrypted HTTPS connections.",
+            "Set SameSite=Lax (or SameSite=Strict for sensitive sessions; SameSite=None requires "
+            "Secure).",
+        ),
+        code_fix_snippet=(
+            "# Hardened session Set-Cookie header\n"
+            "Set-Cookie: sid=<value>; Path=/; HttpOnly; Secure; SameSite=Lax"
+        ),
+    ),
+    ("web_app_surface", "CSP_WEAK_DIRECTIVES"): _FallbackTemplate(
+        executive_summary=(
+            "The site sends a Content-Security-Policy header, but its directives permit unsafe "
+            "script execution ('unsafe-inline', 'unsafe-eval', wildcards) or omit object-src / "
+            "frame-ancestors protections."
+        ),
+        business_risk=(
+            "Weak CSP directives allow attackers who discover an injection point to execute "
+            "arbitrary JavaScript, load untrusted plugins, or frame the site in clickjacking "
+            "attacks despite a CSP header being present."
+        ),
+        false_positive_prob=0.05,
+        false_positive_reason=(
+            "Parsed Content-Security-Policy header directly contained unsafe tokens or omitted "
+            "object-src 'none' / frame-ancestors."
+        ),
+        remediation_steps=(
+            "Remove 'unsafe-inline', 'unsafe-eval', '*', 'http:', and 'data:' from script-src "
+            "by adopting per-request cryptographic nonces or SHA-256 script hashes.",
+            "Add object-src 'none' to block legacy Flash/Java plugin execution.",
+            "Add frame-ancestors 'none' (or 'self') to prevent clickjacking.",
+        ),
+        code_fix_snippet=(
+            "# Strict baseline Content-Security-Policy\n"
+            "Content-Security-Policy: default-src 'self'; script-src 'self' 'nonce-{RANDOM}'; "
+            "object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+        ),
+    ),
+    ("web_app_surface", "API_DOCS_OR_GRAPHQL_EXPOSED"): _FallbackTemplate(
+        executive_summary=(
+            "Interactive API documentation (Swagger UI / OpenAPI JSON) or a GraphQL endpoint/IDE "
+            "is publicly reachable without authentication."
+        ),
+        business_risk=(
+            "Public API schemas and interactive consoles map every backend endpoint, parameter, "
+            "and object type for attackers, significantly accelerating authorization and IDOR "
+            "exploitation."
+        ),
+        false_positive_prob=0.04,
+        false_positive_reason=(
+            "Soft-404-verified 200 OK response matched an OpenAPI/Swagger schema or GraphQL IDE "
+            "signature."
+        ),
+        remediation_steps=(
+            "Disable Swagger UI, Redoc, GraphiQL, and GraphQL Playground in production builds.",
+            "If partner API documentation is required, serve sanitized public-only specs behind "
+            "authentication or a dedicated developer portal.",
+            "Disable GraphQL schema introspection for unauthenticated production clients.",
+        ),
+        code_fix_snippet=(
+            "# FastAPI / Express: disable interactive docs in production\n"
+            'app = FastAPI(docs_url=None if ENV == "production" else "/docs", '
+            'openapi_url=None if ENV == "production" else "/openapi.json")'
+        ),
+    ),
+    ("web_app_surface", "INSECURE_FORM_OR_MIXED_CONTENT"): _FallbackTemplate(
+        executive_summary=(
+            "Crawled HTML pages contain cleartext http:// form actions, active mixed-content "
+            "scripts/iframes on HTTPS pages, or password inputs rendered over unencrypted HTTP."
+        ),
+        business_risk=(
+            "Cleartext credential forms and active HTTP scripts allow network attackers on Wi-Fi "
+            "or upstream hops to steal user passwords or inject arbitrary JavaScript into the "
+            "application."
+        ),
+        false_positive_prob=0.03,
+        false_positive_reason=(
+            "Parsed HTML directly contained http:// active references or a password input on an "
+            "http:// page."
+        ),
+        remediation_steps=(
+            "Redirect all HTTP traffic permanently (301/308) to HTTPS with HSTS enabled.",
+            "Update every <form action>, <script src>, and <iframe src> attribute to use HTTPS "
+            "or relative paths.",
+            "Add 'upgrade-insecure-requests' in Content-Security-Policy as defense-in-depth.",
+        ),
+        code_fix_snippet=(
+            "# Nginx: force HTTPS and upgrade insecure subresources\n"
+            "return 301 https://$host$request_uri;\n"
+            'add_header Content-Security-Policy "upgrade-insecure-requests" always;'
+        ),
+    ),
+    ("web_app_surface", "SENSITIVE_HTML_COMMENT_OR_SOURCEMAP"): _FallbackTemplate(
+        executive_summary=(
+            "Production web assets expose sensitive internal HTML comments or publicly "
+            "downloadable JavaScript SourceMap v3 (.js.map) files."
+        ),
+        business_risk=(
+            "Exposed source maps reconstruct original unminified frontend TypeScript/JavaScript "
+            "source code, while internal HTML comments leak staging URLs, debug flags, and "
+            "sensitive implementation notes to attackers."
+        ),
+        false_positive_prob=0.06,
+        false_positive_reason=(
+            "Verified either sensitive comment keywords/redacted secrets in HTML or valid JSON "
+            "SourceMap v3 ('version': 3 + 'sources') after soft-404 filtering."
+        ),
+        remediation_steps=(
+            "Configure your frontend bundler (Webpack/Vite/Next.js) to disable public .js.map "
+            "emission in production or upload maps privately to Sentry/Datadog.",
+            "Remove developer TODO/FIXME comments, internal URLs, and credential hints from "
+            "HTML templates.",
+            "Rotate any credential or token that appeared inside public comments or source maps.",
+        ),
+        code_fix_snippet=(
+            "# Next.js / Vite: disable public production source maps\n"
+            "productionBrowserSourceMaps: false\n"
+            "# Nginx: block public access to .map files\n"
+            "location ~* \\.map$ { return 404; }"
+        ),
+    ),
 }
 
 _LOCALIZED_SEVERITY: dict[ReportLanguage, dict[str, str]] = {
@@ -1247,6 +1438,37 @@ _LOCALIZED_CHECK_TITLES: dict[tuple[str, str], dict[str, str]] = {
     ("sensitive_exposure", "exposed_ds_store_file"): {
         "ckb": "ئاشکرابوونی پەڕگەی مێتاداتای macOS لە /.DS_Store (CWE-538)",
         "ar": "انكشاف ملف بيانات تعريف المجلدات /.DS_Store (CWE-538)",
+    },
+    ("web_app_surface", "CORS_MISCONFIG_REFLECTED_CREDENTIALS"): {
+        "ckb": "گەڕانەوەی Originـی نەناسراو لە CORS لەگەڵ چالاکبوونی Credentials (CWE-942)",
+        "ar": "عكس مصدر Origin غير موثوق في CORS مع تفعيل بيانات الاعتماد (CWE-942)",
+    },
+    ("web_app_surface", "CORS_WILDCARD_API_ENDPOINT"): {
+        "ckb": "سیاسەتی CORSـی کراوە (*) لەسەر خاڵی JSON API (CWE-942)",
+        "ar": "سياسة CORS مفتوحة (*) على نقطة نهاية JSON API (CWE-942)",
+    },
+    ("web_app_surface", "COOKIE_SECURITY_FLAGS_MISSING"): {
+        "ckb": "نەبوونی ئاڵا ئاسایشییەکانی HttpOnly / Secure / SameSite لەسەر کووکی (CWE-614)",
+        "ar": "غياب سمات الأمان HttpOnly أو Secure أو SameSite في ملفات تعريف الارتباط (CWE-614)",
+    },
+    ("web_app_surface", "CSP_WEAK_DIRECTIVES"): {
+        "ckb": (
+            "لاوازی ڕێنماییەکانی Content-Security-Policy "
+            "(unsafe-inline / unsafe-eval) (CWE-693)"
+        ),
+        "ar": "توجيهات ضعيفة أو غير آمنة في Content-Security-Policy (CWE-693)",
+    },
+    ("web_app_surface", "API_DOCS_OR_GRAPHQL_EXPOSED"): {
+        "ckb": "ئاشکرابوونی بەڵگەنامەی Swagger/OpenAPI یان خاڵی GraphQL بۆ گشتی (CWE-200)",
+        "ar": "انكشاف وثائق Swagger/OpenAPI أو واجهة GraphQL للعامة (CWE-200)",
+    },
+    ("web_app_surface", "INSECURE_FORM_OR_MIXED_CONTENT"): {
+        "ckb": "فۆرمی نائارامی HTTP یان ناوەڕۆکی تێکەڵاوی بێ نهێنیکردن (CWE-319)",
+        "ar": "نموذج إدخال غير مشفر أو محتوى نشط مختلط عبر HTTP (CWE-319)",
+    },
+    ("web_app_surface", "SENSITIVE_HTML_COMMENT_OR_SOURCEMAP"): {
+        "ckb": "ئاشکرابوونی کۆمێنتی هەستیاری HTML یان پەڕگەی Source Map (.js.map) (CWE-540)",
+        "ar": "انكشاف تعليقات HTML حساسة أو ملفات خريطة المصدر .js.map (CWE-540)",
     },
 }
 
@@ -1739,6 +1961,78 @@ _LOCALIZED_BUSINESS_RISK: dict[tuple[str, str], dict[str, str]] = {
         "ar": (
             "يتيح تحليل ملف /.DS_Store للمهاجمين سرد أسماء الملفات المخفية ونسخ الاحتياط "
             "والمجلدات غير المفهرسة الموجودة داخل جذر الموقع."
+        ),
+    },
+    ("web_app_surface", "CORS_MISCONFIG_REFLECTED_CREDENTIALS"): {
+        "ckb": (
+            "گەڕانەوەی Originـی دەرەکی لەگەڵ Access-Control-Allow-Credentials: true ڕێگە بە "
+            "هەر ماڵپەڕێکی زیانبەخش دەدات داواکاری بە ناوی بەکارهێنەری چوونەژوورەوە بنێرێت "
+            "و داتای هەستیاری هەژمارەکە بخوێنێتەوە."
+        ),
+        "ar": (
+            "يتيح عكس مصدر Origin غير موثوق مع Access-Control-Allow-Credentials: true لأي موقع "
+            "خارجي إرسال طلبات مصادق عليها نيابةً عن المستخدم وقراءة بيانات حسابه الحساسة."
+        ),
+    },
+    ("web_app_surface", "CORS_WILDCARD_API_ENDPOINT"): {
+        "ckb": (
+            "ڕێگەپێدانی گشتی (*) لەسەر خاڵەکانی JSON API ڕێگە بە سکریپتی هەموو ماڵپەڕێک دەدات "
+            "وەڵامەکانی API بخوێنێتەوە و مەترسی دزەپێکردنی زانیاری ناوخۆیی زیاد دەکات."
+        ),
+        "ar": (
+            "تسمح سياسة CORS المفتوحة (*) على نقاط JSON API لأي موقع خارجي بقراءة استجابات "
+            "الواجهة البرمجية، ما يزيد خطر تسرب البيانات غير العامة."
+        ),
+    },
+    ("web_app_surface", "COOKIE_SECURITY_FLAGS_MISSING"): {
+        "ckb": (
+            "نەبوونی HttpOnly یان Secure یان SameSite لەسەر کووکی دانیشتن مەترسی دزینی دانیشتن "
+            "بە هێرشی XSS یان گوێگرتنی تۆڕ و هێرشی CSRF لەسەر بەکارهێنەران دروست دەکات."
+        ),
+        "ar": (
+            "يُعرّض غياب HttpOnly أو Secure أو SameSite ملفات تعريف الارتباط للسرقة عبر هجمات "
+            "XSS أو الاعتراض عبر الشبكات غير المشفرة أو استغلال هجمات CSRF."
+        ),
+    },
+    ("web_app_surface", "CSP_WEAK_DIRECTIVES"): {
+        "ckb": (
+            "بوونی 'unsafe-inline' یان 'unsafe-eval' یان نەبوونی object-src 'none' و "
+            "frame-ancestors پاراستنی CSP دژی جێبەجێکردنی سکریپتی زیانبەخش و "
+            "Clickjacking لاواز دەکات."
+        ),
+        "ar": (
+            "تُضعف التوجيهات مثل 'unsafe-inline' أو 'unsafe-eval' أو غياب object-src 'none' "
+            "وframe-ancestors فاعلية سياسة CSP ضد هجمات XSS وClickjacking."
+        ),
+    },
+    ("web_app_surface", "API_DOCS_OR_GRAPHQL_EXPOSED"): {
+        "ckb": (
+            "ئاشکرابوونی بەڵگەنامەی Swagger/OpenAPI یان کۆنسۆڵی GraphQL نەخشەی تەواوی خاڵەکانی "
+            "API و پارامیتەرەکان دەداتە هێرشبەران و دۆزینەوەی کەلێنەکان زۆر خێراتر دەکات."
+        ),
+        "ar": (
+            "يكشف نشر وثائق Swagger/OpenAPI أو واجهة GraphQL للعامة جميع نقاط النهاية والمعاملات "
+            "للمهاجمين، ما يسرّع استكشاف الثغرات ومحاولة تجاوز الصلاحيات."
+        ),
+    },
+    ("web_app_surface", "INSECURE_FORM_OR_MIXED_CONTENT"): {
+        "ckb": (
+            "ناردنی فۆرمی وشەی نهێنی لەسەر HTTP یان بارکردنی سکریپتی HTTP لەناو پەڕەی HTTPS "
+            "ڕێگە بە هێرشبەری تۆڕ دەدات وشەی نهێنی بپچڕێنێت یان کۆدی زیانبەخش بخاتە ناو پەڕەکە."
+        ),
+        "ar": (
+            "يسمح عرض نماذج كلمات المرور عبر HTTP أو تحميل سكربتات HTTP داخل صفحات HTTPS "
+            "لمهاجمي الشبكة باعتراض بيانات الدخول أو حقن شيفرات خبيثة في المتصفح."
+        ),
+    },
+    ("web_app_surface", "SENSITIVE_HTML_COMMENT_OR_SOURCEMAP"): {
+        "ckb": (
+            "پەڕگەی .js.map کۆدی سەرچاوەی ئەسڵی فرۆنتئێند ئاشکرا دەکات و کۆمێنتە هەستیارەکانی "
+            "HTML زانیاری ناوخۆیی و ناونیشانی شاراوە دەدەنە هێرشبەران."
+        ),
+        "ar": (
+            "تُمكّن ملفات .js.map المكشوفة المهاجمين من إعادة بناء الشيفرة المصدرية للواجهة "
+            "الأمامية، بينما تكشف تعليقات HTML الحساسة مسارات داخلية وتفاصيل تطوير غير مقصودة."
         ),
     },
 }

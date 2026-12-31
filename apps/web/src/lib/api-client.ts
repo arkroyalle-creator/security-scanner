@@ -36,6 +36,8 @@ import type {
   ReportLanguage,
   ScanCadence,
   ScanDiffResponse,
+  ScanImportRequest,
+  ScanImportResponse,
   ScanJobRecord,
   ScanListResponse,
   ScanReportMeta,
@@ -442,6 +444,110 @@ export async function downloadScanSarif(
   const filename = match?.[1] || `secscan-${scanId}.sarif`;
   const blob = await response.blob();
   return { blob, filename };
+}
+
+export async function importScan(
+  orgId: string,
+  payload: ScanImportRequest,
+  creds: WorkspaceCredentials,
+): Promise<ScanImportResponse> {
+  const safeOrgId = encodeURIComponent(orgId.trim());
+  return requestJson<ScanImportResponse>(
+    `/api/v1/orgs/${safeOrgId}/imports/scan`,
+    {
+      method: "POST",
+      creds,
+      body: payload,
+    },
+  );
+}
+
+export async function downloadScanMarkdown(
+  orgId: string,
+  scanId: string,
+  creds: WorkspaceCredentials,
+): Promise<{ blob: Blob; filename: string }> {
+  const safeOrgId = encodeURIComponent(orgId.trim());
+  const headers: Record<string, string> = {
+    Accept: "text/markdown",
+    ...buildAuthHeaders(creds),
+  };
+
+  let response: Response;
+  try {
+    response = await fetch(
+      `${API_BASE_URL}/api/v1/orgs/${safeOrgId}/scans/${encodeURIComponent(scanId)}/export?format=markdown`,
+      {
+        method: "GET",
+        headers,
+        cache: "no-store",
+      },
+    );
+  } catch (err) {
+    const message =
+      err instanceof Error
+        ? err.message
+        : "Network error while exporting Markdown report.";
+    throw new ApiError(0, {
+      type: "urn:secscan:error:network",
+      title: "Markdown Export Failed",
+      status: 0,
+      detail: message,
+      request_id: null,
+    });
+  }
+
+  if (!response.ok) {
+    throw await parseApiError(response);
+  }
+
+  const disposition = response.headers.get("Content-Disposition") || "";
+  const match = /filename="([^"]+)"/.exec(disposition);
+  const filename = match?.[1] || `secscan-report-${scanId.slice(0, 8)}.md`;
+  const blob = await response.blob();
+  return { blob, filename };
+}
+
+export async function getFindingMarkdownReport(
+  orgId: string,
+  findingId: string,
+  creds: WorkspaceCredentials,
+): Promise<string> {
+  const safeOrgId = encodeURIComponent(orgId.trim());
+  const headers: Record<string, string> = {
+    Accept: "text/markdown",
+    ...buildAuthHeaders(creds),
+  };
+
+  let response: Response;
+  try {
+    response = await fetch(
+      `${API_BASE_URL}/api/v1/orgs/${safeOrgId}/findings/${encodeURIComponent(findingId)}/export/markdown`,
+      {
+        method: "GET",
+        headers,
+        cache: "no-store",
+      },
+    );
+  } catch (err) {
+    const message =
+      err instanceof Error
+        ? err.message
+        : "Network error while generating finding Markdown report.";
+    throw new ApiError(0, {
+      type: "urn:secscan:error:network",
+      title: "Finding Markdown Export Failed",
+      status: 0,
+      detail: message,
+      request_id: null,
+    });
+  }
+
+  if (!response.ok) {
+    throw await parseApiError(response);
+  }
+
+  return response.text();
 }
 
 // ---------------------------------------------------------------------------

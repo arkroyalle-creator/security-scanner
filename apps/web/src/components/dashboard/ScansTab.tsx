@@ -1,6 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type FormEvent,
+} from "react";
 import {
   AlertTriangle,
   Check,
@@ -9,6 +16,7 @@ import {
   ChevronRight,
   Download,
   FileCode2,
+  FileDown,
   FileText,
   GitCompareArrows,
   Link2,
@@ -18,6 +26,7 @@ import {
   RotateCcw,
   ShieldCheck,
   StopCircle,
+  Upload,
   X,
 } from "lucide-react";
 
@@ -31,15 +40,18 @@ import {
   ApiError,
   cancelScan,
   createSignedReportLink,
+  downloadScanMarkdown,
   downloadScanReportPdf,
   downloadScanSarif,
   getScanDiff,
+  importScan,
   listScans,
 } from "@/lib/api-client";
 import type {
   DomainRecord,
   ScanDiffFindingItem,
   ScanDiffResponse,
+  ScanImportFormat,
   ScanJobRecord,
   WorkspaceCredentials,
 } from "@/lib/types";
@@ -100,6 +112,17 @@ export function ScansTab({
   const [diffData, setDiffData] = useState<ScanDiffResponse | null>(null);
   const [diffError, setDiffError] = useState<ApiError | Error | null>(null);
   const [showPersistent, setShowPersistent] = useState(false);
+
+  // Authorized External Scan Import Modal state (SARIF 2.1.0 / Nuclei JSONL)
+  const [importOpen, setImportOpen] = useState(false);
+  const [importDomainId, setImportDomainId] = useState<string>("");
+  const [importFormat, setImportFormat] = useState<ScanImportFormat>("sarif");
+  const [importPayload, setImportPayload] = useState("");
+  const [importEngagementRef, setImportEngagementRef] = useState("");
+  const [importAttested, setImportAttested] = useState(false);
+  const [importSubmitting, setImportSubmitting] = useState(false);
+  const [importError, setImportError] = useState<ApiError | Error | null>(null);
+  const [importNotice, setImportNotice] = useState<string | null>(null);
 
   const domainById = new Map(domains.map((d) => [d.id, d.hostname]));
   const trendDomainId = domainFilter || domains[0]?.id || "";
@@ -299,6 +322,110 @@ export function ScansTab({
     }
   }
 
+  async function handleDownloadMarkdown(scanId: string) {
+    setBusyAction(`md:${scanId}`);
+    setError(null);
+    try {
+      const { blob, filename } = await downloadScanMarkdown(
+        credentials.organizationId,
+        scanId,
+        credentials,
+      );
+      triggerBlobDownload(blob, filename);
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err
+          : new Error("Markdown report download failed."),
+      );
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  function handleOpenImportModal() {
+    setImportDomainId(domainFilter || domains[0]?.id || "");
+    setImportFormat("sarif");
+    setImportPayload("");
+    setImportEngagementRef("");
+    setImportAttested(false);
+    setImportError(null);
+    setImportOpen(true);
+  }
+
+  async function handleImportFileSelect(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 2 * 1024 * 1024) {
+      setImportError(new Error(dict.scans.importModal.payloadTooLargeError));
+      return;
+    }
+    try {
+      const text = await file.text();
+      setImportPayload(text);
+      if (file.name.toLowerCase().endsWith(".jsonl")) {
+        setImportFormat("nuclei_jsonl");
+      } else if (
+        file.name.toLowerCase().endsWith(".sarif") ||
+        file.name.toLowerCase().endsWith(".json")
+      ) {
+        setImportFormat("sarif");
+      }
+      setImportError(null);
+    } catch {
+      setImportError(new Error("Could not read selected file."));
+    }
+  }
+
+  async function handleImportSubmit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!importDomainId) {
+      setImportError(new Error("Please select a target domain."));
+      return;
+    }
+    const trimmedPayload = importPayload.trim();
+    if (!trimmedPayload) {
+      setImportError(new Error(dict.scans.importModal.payloadRequiredError));
+      return;
+    }
+    if (new Blob([trimmedPayload]).size > 2 * 1024 * 1024) {
+      setImportError(new Error(dict.scans.importModal.payloadTooLargeError));
+      return;
+    }
+    if (!importAttested) {
+      setImportError(new Error(dict.scans.importModal.attestationError));
+      return;
+    }
+
+    setImportSubmitting(true);
+    setImportError(null);
+    try {
+      const result = await importScan(
+        credentials.organizationId,
+        {
+          domain_id: importDomainId,
+          format: importFormat,
+          payload: trimmedPayload,
+          engagement_ref: importEngagementRef.trim() || null,
+          authorization_attestation: true,
+        },
+        credentials,
+      );
+      setImportOpen(false);
+      setImportNotice(
+        `Imported ${result.imported_count} findings (${result.deduplicated_count} deduplicated) · Score ${result.security_score}/100 (${result.security_grade}).`,
+      );
+      setCompletedTick((n) => n + 1);
+      await fetchScans(false);
+    } catch (err) {
+      setImportError(
+        err instanceof Error ? err : new Error("External scan import failed."),
+      );
+    } finally {
+      setImportSubmitting(false);
+    }
+  }
+
   function getPhaseLabel(rawStatus: string): string {
     const key = rawStatus.toLowerCase();
     const phases = dict.scans.phases as Record<string, string>;
@@ -334,16 +461,47 @@ export function ScansTab({
           )}
         </div>
 
-        <button
-          type="button"
-          onClick={() => void fetchScans(false)}
-          disabled={loading}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-300 hover:border-slate-600 hover:text-slate-100 disabled:opacity-50"
-        >
-          <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-          <span>{dict.scans.refresh}</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleOpenImportModal}
+            disabled={domains.length === 0}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-200 transition-colors hover:bg-emerald-500/25 disabled:opacity-50"
+          >
+            <Upload className="h-3.5 w-3.5" />
+            <span>{dict.scans.importScanButton}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void fetchScans(false)}
+            disabled={loading}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-300 hover:border-slate-600 hover:text-slate-100 disabled:opacity-50"
+          >
+            <RefreshCw
+              className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`}
+            />
+            <span>{dict.scans.refresh}</span>
+          </button>
+        </div>
       </div>
+
+      {importNotice && (
+        <div className="flex items-center justify-between gap-3 rounded-xl border border-emerald-500/40 bg-emerald-950/25 px-4 py-2.5 text-xs text-emerald-200">
+          <span className="inline-flex items-center gap-2">
+            <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+            <span>{importNotice}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setImportNotice(null)}
+            aria-label="Dismiss import notice"
+            className="text-emerald-300/80 hover:text-emerald-100"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
 
       {error && <ErrorBanner error={error} onDismiss={() => setError(null)} />}
 
@@ -392,10 +550,19 @@ export function ScansTab({
                 const isCancelling = busyAction === `cancel:${scan.id}`;
                 const isDownloadingPdf = busyAction === `pdf:${scan.id}`;
                 const isDownloadingSarif = busyAction === `sarif:${scan.id}`;
-                const rowBusy = isCancelling || isDownloadingPdf || isDownloadingSarif;
+                const isDownloadingMd = busyAction === `md:${scan.id}`;
+                const rowBusy =
+                  isCancelling ||
+                  isDownloadingPdf ||
+                  isDownloadingSarif ||
+                  isDownloadingMd;
                 const sum = scan.findings_summary || {};
                 const hostLabel =
                   domainById.get(scan.domain_id) ?? scan.domain_id.slice(0, 8);
+                const sourceKind = (scan.source ?? "scanner").toLowerCase();
+                const isImported =
+                  sourceKind === "import_sarif" ||
+                  sourceKind === "import_nuclei";
 
                 return (
                   <tr
@@ -403,11 +570,35 @@ export function ScansTab({
                     className="transition-colors hover:bg-slate-900/50"
                   >
                     <td className="px-4 py-3.5">
-                      <div
-                        dir="ltr"
-                        className="font-mono font-semibold text-slate-100"
-                      >
-                        {hostLabel}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span
+                          dir="ltr"
+                          className="font-mono font-semibold text-slate-100"
+                        >
+                          {hostLabel}
+                        </span>
+                        {isImported && (
+                          <span
+                            title={scan.engagement_ref ?? undefined}
+                            className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                              sourceKind === "import_sarif"
+                                ? "border-amber-500/40 bg-amber-500/15 text-amber-200"
+                                : "border-fuchsia-500/40 bg-fuchsia-500/15 text-fuchsia-200"
+                            }`}
+                          >
+                            {sourceKind === "import_sarif"
+                              ? dict.scans.sourceSarifBadge
+                              : dict.scans.sourceNucleiBadge}
+                          </span>
+                        )}
+                        {scan.engagement_ref && (
+                          <span
+                            dir="ltr"
+                            className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-300"
+                          >
+                            {scan.engagement_ref}
+                          </span>
+                        )}
                       </div>
                       <div
                         dir="ltr"
@@ -518,7 +709,7 @@ export function ScansTab({
                             <span>{dict.scans.cancel}</span>
                           </button>
                         )}
-                        {canDownloadPdf && (
+                        {canDownloadPdf && !isImported && (
                           <button
                             type="button"
                             disabled={rowBusy}
@@ -556,7 +747,7 @@ export function ScansTab({
                             <span>{dict.scans.viewDiff}</span>
                           </button>
                         )}
-                        {canDownloadPdf && (
+                        {canDownloadPdf && !isImported && (
                           <button
                             type="button"
                             disabled={rowBusy}
@@ -575,30 +766,22 @@ export function ScansTab({
                             </span>
                           </button>
                         )}
-                        {canDownloadPdf && (
+                        {canDownloadSarif && (
                           <button
                             type="button"
                             disabled={rowBusy}
-                            onClick={() => void handleShareLink(scan.id)}
-                            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors disabled:opacity-50 ${
-                              copiedShareScanId === scan.id
-                                ? "border-emerald-400/60 bg-emerald-500/20 text-emerald-200"
-                                : "border-purple-500/40 bg-purple-500/15 text-purple-200 hover:bg-purple-500/25"
-                            }`}
+                            onClick={() => void handleDownloadMarkdown(scan.id)}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-200 transition-colors hover:bg-amber-500/25 disabled:opacity-50"
                           >
-                            {busyAction === `share:${scan.id}` ? (
+                            {isDownloadingMd ? (
                               <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                            ) : copiedShareScanId === scan.id ? (
-                              <Check className="h-3.5 w-3.5" />
                             ) : (
-                              <Link2 className="h-3.5 w-3.5" />
+                              <FileDown className="h-3.5 w-3.5" />
                             )}
                             <span>
-                              {busyAction === `share:${scan.id}`
-                                ? dict.scans.sharingLink
-                                : copiedShareScanId === scan.id
-                                  ? dict.scans.shareLinkCopied
-                                  : dict.scans.shareLink}
+                              {isDownloadingMd
+                                ? dict.scans.downloading
+                                : dict.scans.downloadMarkdown}
                             </span>
                           </button>
                         )}
@@ -628,6 +811,181 @@ export function ScansTab({
               })}
             </tbody>
           </table>
+        </div>
+      )}
+
+      {/* Authorized External Scan Import Modal */}
+      {importOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-label={dict.scans.importModal.title}
+          onClick={() => setImportOpen(false)}
+        >
+          <div
+            className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-800 bg-[#0B1120] shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-slate-800 px-6 py-4">
+              <div>
+                <h3 className="flex items-center gap-2 text-base font-bold text-slate-100">
+                  <Upload className="h-4 w-4 text-emerald-400" />
+                  <span>{dict.scans.importModal.title}</span>
+                </h3>
+                <p className="mt-1 text-xs text-slate-400">
+                  {dict.scans.importModal.subtitle}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setImportOpen(false)}
+                aria-label={dict.scans.importModal.closeLabel}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <form
+              onSubmit={handleImportSubmit}
+              className="flex-1 space-y-4 overflow-y-auto px-6 py-5 text-xs"
+            >
+              {importError && (
+                <ErrorBanner
+                  error={importError}
+                  onDismiss={() => setImportError(null)}
+                />
+              )}
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block font-semibold text-slate-300">
+                    {dict.scans.importModal.domainLabel}
+                  </label>
+                  <select
+                    value={importDomainId}
+                    onChange={(e) => setImportDomainId(e.target.value)}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100 focus:border-emerald-500/70 focus:outline-none"
+                  >
+                    {domains.map((d) => (
+                      <option key={d.id} value={d.id}>
+                        {d.hostname}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="mb-1 block font-semibold text-slate-300">
+                    {dict.scans.importModal.formatLabel}
+                  </label>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setImportFormat("sarif")}
+                      className={`rounded-lg border px-2.5 py-2 text-xs font-semibold transition-colors ${
+                        importFormat === "sarif"
+                          ? "border-emerald-500/60 bg-emerald-500/20 text-emerald-200"
+                          : "border-slate-700 bg-slate-950 text-slate-400 hover:text-slate-200"
+                      }`}
+                    >
+                      SARIF 2.1.0
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setImportFormat("nuclei_jsonl")}
+                      className={`rounded-lg border px-2.5 py-2 text-xs font-semibold transition-colors ${
+                        importFormat === "nuclei_jsonl"
+                          ? "border-emerald-500/60 bg-emerald-500/20 text-emerald-200"
+                          : "border-slate-700 bg-slate-950 text-slate-400 hover:text-slate-200"
+                      }`}
+                    >
+                      Nuclei JSONL
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1 block font-semibold text-slate-300">
+                  {dict.scans.importModal.engagementRefLabel}
+                </label>
+                <input
+                  type="text"
+                  maxLength={160}
+                  value={importEngagementRef}
+                  onChange={(e) => setImportEngagementRef(e.target.value)}
+                  placeholder={dict.scans.importModal.engagementRefPlaceholder}
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:border-emerald-500/70 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block font-semibold text-slate-300">
+                  {dict.scans.importModal.uploadLabel}
+                </label>
+                <input
+                  type="file"
+                  accept=".sarif,.json,.jsonl,application/json,text/plain"
+                  onChange={(e) => void handleImportFileSelect(e)}
+                  className="block w-full cursor-pointer rounded-lg border border-dashed border-slate-700 bg-slate-950/70 px-3 py-2 text-xs text-slate-300 file:me-3 file:rounded-md file:border-0 file:bg-slate-800 file:px-3 file:py-1 file:text-xs file:font-semibold file:text-slate-200 hover:border-slate-600"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block font-semibold text-slate-300">
+                  {dict.scans.importModal.pasteLabel}
+                </label>
+                <textarea
+                  rows={7}
+                  value={importPayload}
+                  onChange={(e) => setImportPayload(e.target.value)}
+                  placeholder={dict.scans.importModal.pastePlaceholder}
+                  dir="ltr"
+                  className="w-full rounded-xl border border-slate-700 bg-slate-950 p-3 font-mono text-[11px] text-slate-100 placeholder:text-slate-500 focus:border-emerald-500/70 focus:outline-none"
+                />
+              </div>
+
+              <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-amber-500/30 bg-amber-950/20 p-3">
+                <input
+                  type="checkbox"
+                  checked={importAttested}
+                  onChange={(e) => setImportAttested(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-600 bg-slate-900 text-emerald-500 focus:ring-emerald-500/40"
+                />
+                <span className="font-medium text-amber-100">
+                  {dict.scans.importModal.attestationLabel}
+                </span>
+              </label>
+
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setImportOpen(false)}
+                  className="rounded-lg border border-slate-700 bg-slate-900 px-3.5 py-2 text-xs font-medium text-slate-300 hover:text-slate-100"
+                >
+                  {dict.scans.cancel}
+                </button>
+                <button
+                  type="submit"
+                  disabled={importSubmitting}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-4 py-2 text-xs font-semibold text-slate-950 transition-colors hover:bg-emerald-400 disabled:opacity-50"
+                >
+                  {importSubmitting ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Upload className="h-3.5 w-3.5" />
+                  )}
+                  <span>
+                    {importSubmitting
+                      ? dict.scans.importModal.submittingButton
+                      : dict.scans.importModal.submitButton}
+                  </span>
+                </button>
+              </div>
+            </form>
+          </div>
         </div>
       )}
 

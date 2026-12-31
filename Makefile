@@ -1,4 +1,4 @@
-.PHONY: dev down logs seed migrate test lint typecheck redteam verify-ollama check
+.PHONY: dev down logs seed migrate test lint typecheck redteam verify-ollama check lab-up lab-seed lab-benchmark lab-down
 
 dev:
 	docker compose up --build -d
@@ -40,3 +40,15 @@ check: migrate lint typecheck test redteam
 	@! grep -rn "sqlalchemy" apps/api/app/api/
 	@! grep -rnE "\|safe|<img[^>]+src=[\"']http|url\([\"']?http" workers/scanner/scanner_worker/reporting/templates/
 	@echo "All verification gates passed."
+
+lab-up:
+	docker compose -f docker-compose.yml -f docker-compose.lab.yml up -d
+
+lab-seed:
+	docker compose exec -T api python -m app.scripts.seed_dev --with-lab
+
+lab-benchmark:
+	python3 infra/scripts/benchmark_lab.py --hostname juice-shop
+
+lab-down:
+	docker compose -f docker-compose.yml -f docker-compose.lab.yml down

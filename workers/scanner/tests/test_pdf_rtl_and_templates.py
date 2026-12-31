@@ -150,14 +150,14 @@ def test_rtl_pdf_header_bdi_separation_logical_list_css_and_zero_fetches(
 
 
 @pytest.mark.parametrize("lang", ["en", "ckb", "ar"])
-def test_all_42_registered_checks_have_non_empty_check_specific_business_risk(
+def test_all_49_registered_checks_have_non_empty_check_specific_business_risk(
     lang: ReportLanguage,
 ) -> None:
     plugin_ids = {p.plugin_id for p in build_default_plugins()}
     registered_keys = [
         (pid, cid) for (pid, cid) in _TEMPLATES if pid in plugin_ids
     ]
-    assert len(registered_keys) == 42
+    assert len(registered_keys) == 49
 
     for pid, cid in registered_keys:
         if lang in ("ckb", "ar"):

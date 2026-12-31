@@ -478,11 +478,11 @@ def test_tls_deep_audit_templates_resolve_cleanly_for_en_ckb_ar(
     assert res.code_fix_snippet.isascii()
 
 
-def test_registry_audit_has_9_plugins_and_42_distinct_checks_zero_duplicates() -> None:
+def test_registry_audit_has_10_plugins_and_49_distinct_checks_zero_duplicates() -> None:
     plugins = build_default_plugins()
     plugin_ids = [p.plugin_id for p in plugins]
-    assert len(plugins) == 9
-    assert len(set(plugin_ids)) == 9
+    assert len(plugins) == 10
+    assert len(set(plugin_ids)) == 10
     assert set(plugin_ids) == {
         "subfinder",
         "email_security",
@@ -493,7 +493,8 @@ def test_registry_audit_has_9_plugins_and_42_distinct_checks_zero_duplicates() -
         "js_analyzer",
         "subdomain_takeover_risk",
         "sensitive_exposure",
+        "web_app_surface",
     }
     checks = [cid for (pid, cid) in _TEMPLATES if pid in set(plugin_ids)]
-    assert len(checks) == 42
-    assert len(set(checks)) == 42
+    assert len(checks) == 49
+    assert len(set(checks)) == 49

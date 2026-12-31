@@ -1,0 +1,27 @@
+# Opt-in local development QA lab override (OWASP Juice Shop).
+# Usage: docker compose -f docker-compose.yml -f docker-compose.lab.yml up -d
+# Strictly for ENV=development; ALLOW_MOCK_TARGET_HOSTS fails closed outside ENV=development.
+
+services:
+  juice-shop-app:
+    image: bkimminich/juice-shop:latest
+    mem_limit: 512m
+    networks: [scanner-egress-net]
+
+  juice-shop:
+    image: nginx:alpine
+    depends_on: [juice-shop-app]
+    ports:
+      - "127.0.0.1:3001:8080"
+    volumes:
+      - ./infra/lab/juice-shop-nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/health || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    networks: [scanner-egress-net]
+
+  worker-scanner:
+    environment:
+      ALLOW_MOCK_TARGET_HOSTS: "mock-target,juice-shop"

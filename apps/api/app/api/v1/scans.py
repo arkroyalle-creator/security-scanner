@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Body, Depends, Query, Request, status
+from fastapi import APIRouter, Body, Depends, Query, Request, Response, status
 
 from app.core.auth import AuthContext, require_org_role, require_org_role_or_api_key
 from app.schemas.scan import (
@@ -20,6 +20,11 @@ from app.schemas.scan import (
     SignedReportLinkRequest,
     SignedReportLinkResponse,
     TriggerType,
+)
+from app.services.export_service import (
+    FindingExportService,
+    ScanExportFormat,
+    get_finding_export_service,
 )
 from app.services.report_service import ReportService, get_report_service
 from app.services.scan_service import ScanService, get_scan_service
@@ -278,4 +283,39 @@ async def list_scan_findings(
         scan_id=scan_id,
         items=[FindingResponse.model_validate(item) for item in findings],
         limit=limit,
+    )
+
+
+@router.get(
+    "/scans/{scan_id}/export",
+    status_code=status.HTTP_200_OK,
+)
+async def export_scan_report(
+    scan_id: UUID,
+    request: Request,
+    auth: Annotated[
+        AuthContext,
+        Depends(require_org_role_or_api_key("viewer", ("findings:read", "reports:read"))),
+    ],
+    export_service: Annotated[
+        FindingExportService,
+        Depends(get_finding_export_service),
+    ],
+    export_format: Annotated[ScanExportFormat, Query(alias="format")] = "markdown",
+) -> Response:
+    """Export a tenant-scoped scan report in Markdown, SARIF 2.1.0, CSV, or JSON format."""
+    result = await export_service.export_scan_report(
+        auth,
+        scan_id,
+        export_format=export_format,
+        ip_address=_extract_client_ip(request),
+    )
+    return Response(
+        content=result.content,
+        media_type=result.media_type,
+        headers={
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "no-store",
+            "Content-Disposition": f'attachment; filename="{result.filename}"',
+        },
     )

@@ -712,14 +712,15 @@ def test_all_6_sensitive_exposure_templates_are_localized_and_distinct(
     assert len(seen_risks) == 6
 
 
-def test_build_26_plugin_registry_has_9_plugins_47_templates_zero_duplicates() -> None:
+def test_build_26_plugin_registry_has_10_plugins_54_templates_zero_duplicates() -> None:
     plugins = build_default_plugins()
     plugin_ids = [p.plugin_id for p in plugins]
-    assert len(plugins) == 9
-    assert len(set(plugin_ids)) == 9
+    assert len(plugins) == 10
+    assert len(set(plugin_ids)) == 10
     assert "sensitive_exposure" in plugin_ids
+    assert "web_app_surface" in plugin_ids
 
     registered_checks = [cid for (pid, cid) in _TEMPLATES if pid in set(plugin_ids)]
-    assert len(registered_checks) == 42
-    assert len(set(registered_checks)) == 42
-    assert len(_TEMPLATES) == 47
+    assert len(registered_checks) == 49
+    assert len(set(registered_checks)) == 49
+    assert len(_TEMPLATES) == 54

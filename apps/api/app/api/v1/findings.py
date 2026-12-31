@@ -230,6 +230,39 @@ async def get_finding_detail(
     )
 
 
+@router.get(
+    "/findings/{finding_id}/export/markdown",
+    status_code=status.HTTP_200_OK,
+)
+async def export_finding_markdown(
+    finding_id: UUID,
+    request: Request,
+    auth: Annotated[
+        AuthContext,
+        Depends(require_org_role_or_api_key("viewer", ("findings:read", "reports:read"))),
+    ],
+    export_service: Annotated[
+        FindingExportService,
+        Depends(get_finding_export_service),
+    ],
+) -> Response:
+    """Export a single finding as a HackerOne/Bugcrowd/Pentest Markdown report."""
+    result = await export_service.export_finding_markdown(
+        auth,
+        finding_id,
+        ip_address=_extract_client_ip(request),
+    )
+    return Response(
+        content=result.content,
+        media_type=result.media_type,
+        headers={
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "no-store",
+            "Content-Disposition": f'attachment; filename="{result.filename}"',
+        },
+    )
+
+
 @router.patch(
     "/findings/{finding_id}",
     response_model=FindingTriageResponse,

@@ -119,6 +119,10 @@ export interface Dictionary {
     livePollingActive: string;
     downloadPdf: string;
     downloadSarif: string;
+    downloadMarkdown: string;
+    importScanButton: string;
+    sourceSarifBadge: string;
+    sourceNucleiBadge: string;
     viewDiff: string;
     shareLink: string;
     sharingLink: string;
@@ -127,6 +131,26 @@ export interface Dictionary {
     cancel: string;
     emptyTitle: string;
     emptySubtitle: string;
+    importModal: {
+      title: string;
+      subtitle: string;
+      domainLabel: string;
+      formatLabel: string;
+      formatSarif: string;
+      formatNuclei: string;
+      uploadLabel: string;
+      pasteLabel: string;
+      pastePlaceholder: string;
+      engagementRefLabel: string;
+      engagementRefPlaceholder: string;
+      attestationLabel: string;
+      attestationError: string;
+      payloadRequiredError: string;
+      payloadTooLargeError: string;
+      submitButton: string;
+      submittingButton: string;
+      closeLabel: string;
+    };
     diff: {
       title: string;
       baselineBadge: string;
@@ -245,6 +269,7 @@ export interface Dictionary {
     revokeError: string;
     scopes: {
       "scans:trigger": string;
+      "scans:write": string;
       "scans:read": string;
       "findings:read": string;
       "findings:write": string;
@@ -342,6 +367,9 @@ export interface Dictionary {
     postingComment: string;
     deleteComment: string;
     youSuffix: string;
+    copyBountyMarkdown: string;
+    copyingBountyMarkdown: string;
+    copiedBountyMarkdown: string;
   };
   team: {
     title: string;
@@ -552,6 +580,10 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
       livePollingActive: "Live updates active",
       downloadPdf: "Download PDF",
       downloadSarif: "Download SARIF",
+      downloadMarkdown: "Markdown (.md)",
+      importScanButton: "Import Scan",
+      sourceSarifBadge: "SARIF Import",
+      sourceNucleiBadge: "Nuclei Import",
       viewDiff: "View Diff",
       shareLink: "Share Link",
       sharingLink: "Minting...",
@@ -561,6 +593,31 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
       emptyTitle: "No scans recorded yet.",
       emptySubtitle:
         "Verify a domain in the Domains tab and click Run Scan to queue a worker job.",
+      importModal: {
+        title: "Import Authorized Scan Findings",
+        subtitle:
+          "Offline SARIF 2.1.0 or Nuclei JSONL import with INV-06 secret redaction and deduplication (zero outbound packets).",
+        domainLabel: "Target Domain",
+        formatLabel: "Import Format",
+        formatSarif: "SARIF 2.1.0 (.sarif / .json)",
+        formatNuclei: "Nuclei JSONL (.jsonl)",
+        uploadLabel: "Upload File (.sarif, .json, .jsonl — max 2 MiB)",
+        pasteLabel: "Or Paste Raw Payload",
+        pastePlaceholder:
+          "Paste SARIF 2.1.0 JSON or Nuclei -jsonl lines here...",
+        engagementRefLabel: "Engagement Reference (optional)",
+        engagementRefPlaceholder: "e.g. H1-2027-001 or Client Pentest Q1",
+        attestationLabel:
+          "I confirm these findings come from an authorized engagement",
+        attestationError:
+          "You must confirm these findings come from an authorized engagement before importing.",
+        payloadRequiredError:
+          "Upload a file or paste a valid SARIF / Nuclei JSONL payload.",
+        payloadTooLargeError: "Payload exceeds the 2 MiB maximum import limit.",
+        submitButton: "Import Findings",
+        submittingButton: "Importing...",
+        closeLabel: "Close import dialog",
+      },
       diff: {
         title: "Scan-to-Scan Comparison",
         baselineBadge: "Baseline Scan",
@@ -687,6 +744,7 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
       revokeError: "Failed to revoke API key.",
       scopes: {
         "scans:trigger": "Trigger Scans",
+        "scans:write": "Import / Write Scans",
         "scans:read": "Read Scans",
         "findings:read": "Read Findings",
         "findings:write": "Triage Findings",
@@ -792,6 +850,9 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
       postingComment: "Posting...",
       deleteComment: "Delete",
       youSuffix: "(You)",
+      copyBountyMarkdown: "Copy Bounty / Pentest Markdown",
+      copyingBountyMarkdown: "Exporting...",
+      copiedBountyMarkdown: "Copied!",
     },
     team: {
       title: "Team Members & RBAC",
@@ -1002,6 +1063,10 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
       livePollingActive: "نوێبوونەوەی زیندوو چالاکە",
       downloadPdf: "داگرتنی PDF",
       downloadSarif: "داگرتنی SARIF",
+      downloadMarkdown: "Markdown (.md)",
+      importScanButton: "هاوردەکردنی پشکنین",
+      sourceSarifBadge: "هاوردەی SARIF",
+      sourceNucleiBadge: "هاوردەی Nuclei",
       viewDiff: "بینینی گۆڕانکاری",
       shareLink: "لینکی هاوبەشکردن",
       sharingLink: "دروست دەکرێت...",
@@ -1011,6 +1076,30 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
       emptyTitle: "هێشتا هیچ پشکنینێک تۆمار نەکراوە.",
       emptySubtitle:
         "لە بەشی دۆمەینەکاندا دۆمەینێک پشتڕاست بکەرەوە و کلیک لە دەستپێکردنی پشکنین بکە.",
+      importModal: {
+        title: "هاوردەکردنی دۆزراوەکانی پشکنینی مۆڵەتپێدراو",
+        subtitle:
+          "هاوردەکردنی بێ تۆڕی SARIF 2.1.0 یان Nuclei JSONL بە سڕینەوەی خۆکارانەی نهێنییەکان (INV-06).",
+        domainLabel: "دۆمەینی مەبەست",
+        formatLabel: "فۆرماتی هاوردەکردن",
+        formatSarif: "SARIF 2.1.0 (.sarif / .json)",
+        formatNuclei: "Nuclei JSONL (.jsonl)",
+        uploadLabel: "بارکردنی پەڕگە (.sarif, .json, .jsonl — تا 2 MiB)",
+        pasteLabel: "یان ناوەڕۆکەکە لێرە بلکێنە",
+        pastePlaceholder: "کۆدی SARIF 2.1.0 یان هێڵەکانی Nuclei JSONL لێرە بنووسە...",
+        engagementRefLabel: "ژمارەی سەرچاوەی کار (ئارەزوومەندانە)",
+        engagementRefPlaceholder: "بۆ نموونە: H1-2027-001 یان Client Pentest Q1",
+        attestationLabel:
+          "دڵنیایدەدەم ئەم دۆزراوانە لە پشکنینێکی مۆڵەتپێدراوەوە هاتوون",
+        attestationError:
+          "پێویستە پێش هاوردەکردن دڵنیایی مۆڵەتی پشکنین پەسەند بکەیت.",
+        payloadRequiredError:
+          "پەڕگەیەک بار بکە یان ناوەڕۆکی دروستی SARIF / Nuclei بنووسە.",
+        payloadTooLargeError: "قەبارەی پەڕگە لە سنووری ٢ مێگابایت زیاترە.",
+        submitButton: "هاوردەکردنی دۆزراوەکان",
+        submittingButton: "هاوردە دەکرێت...",
+        closeLabel: "داخستنی پەنجەرەی هاوردەکردن",
+      },
       diff: {
         title: "بەراوردکردنی پشکنینەکان",
         baselineBadge: "پشکنینی بنەڕەتی",
@@ -1137,6 +1226,7 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
       revokeError: "هەڵوەشاندنەوەی کلیلی API سەرکەوتوو نەبوو.",
       scopes: {
         "scans:trigger": "دەستپێکردنی پشکنین",
+        "scans:write": "هاوردەکردن / نووسینی پشکنین",
         "scans:read": "خوێندنەوەی پشکنینەکان",
         "findings:read": "خوێندنەوەی دۆزراوەکان",
         "findings:write": "دەستکاریکردنی دۆخی دۆزراوەکان",
@@ -1242,6 +1332,9 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
       postingComment: "دەنێردرێت...",
       deleteComment: "سڕینەوە",
       youSuffix: "(تۆ)",
+      copyBountyMarkdown: "کۆپیکردنی ڕاپۆرتی Markdown",
+      copyingBountyMarkdown: "ئامادە دەکرێت...",
+      copiedBountyMarkdown: "کۆپیکرا!",
     },
     team: {
       title: "ئەندامانی تیم و دەسەڵاتەکان (RBAC)",

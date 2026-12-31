@@ -13,6 +13,7 @@ from sqlalchemy import (
     Index,
     Integer,
     SmallInteger,
+    String,
     Text,
     desc,
     text,
@@ -45,6 +46,10 @@ class ScanJob(Base):
         CheckConstraint(
             "attempt_count >= 0",
             name="attempt_count",
+        ),
+        CheckConstraint(
+            "source IN ('scanner', 'import_sarif', 'import_nuclei')",
+            name="source",
         ),
         Index(
             "idx_scan_jobs_org_created",
@@ -86,6 +91,13 @@ class ScanJob(Base):
         nullable=False,
     )
     trigger_type: Mapped[str] = mapped_column(Text, nullable=False)
+    source: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default="scanner",
+        server_default=text("'scanner'"),
+    )
+    engagement_ref: Mapped[str | None] = mapped_column(String(160), nullable=True)
     status: Mapped[str] = mapped_column(
         Text,
         nullable=False,

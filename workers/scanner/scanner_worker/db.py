@@ -80,6 +80,8 @@ scan_jobs_table = Table(
     Column("organization_id", PG_UUID(as_uuid=True), nullable=False),
     Column("domain_id", PG_UUID(as_uuid=True), nullable=False),
     Column("trigger_type", Text, nullable=False),
+    Column("source", String(32), nullable=False),
+    Column("engagement_ref", String(160), nullable=True),
     Column("status", Text, nullable=False),
     Column("score", SmallInteger, nullable=True),
     Column("findings_summary", JSONB, nullable=False),

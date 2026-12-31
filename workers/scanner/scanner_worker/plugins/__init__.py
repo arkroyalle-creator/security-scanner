@@ -50,11 +50,19 @@ from scanner_worker.plugins.tls_deep_audit_plugin import (
     TlsHandshakeSnapshot,
     hostname_matches_san,
 )
+from scanner_worker.plugins.web_app_surface_plugin import (
+    HttpxSurfaceFetcher,
+    SurfaceFetcherProtocol,
+    SurfaceFetchResponse,
+    WebAppSurfacePlugin,
+    parse_csp_weaknesses,
+    parse_set_cookie_missing_flags,
+)
 from scanner_worker.plugins.wildcard_filter import WildcardFilter
 
 
 def build_default_plugins() -> tuple[BaseScannerPlugin, ...]:
-    """Return the default curated, non-overlapping 3-phase scanner plugin pipeline (9 plugins)."""
+    """Return the default curated, non-overlapping 3-phase scanner plugin pipeline (10 plugins)."""
     return (
         SubfinderPlugin(),
         EmailSecurityPlugin(),
@@ -65,6 +73,7 @@ def build_default_plugins() -> tuple[BaseScannerPlugin, ...]:
         JsAnalyzerPlugin(),
         SubdomainTakeoverRiskPlugin(),
         SensitiveExposurePlugin(),
+        WebAppSurfacePlugin(),
     )
 
 
@@ -77,6 +86,7 @@ __all__ = [
     "ExposureFetchResponse",
     "ExposureFetcherProtocol",
     "HttpxExposureFetcher",
+    "HttpxSurfaceFetcher",
     "JsAnalyzerPlugin",
     "NucleiPlugin",
     "NucleiSafePlugin",
@@ -86,11 +96,14 @@ __all__ = [
     "Soft404Baseline",
     "SubdomainTakeoverRiskPlugin",
     "SubfinderPlugin",
+    "SurfaceFetchResponse",
+    "SurfaceFetcherProtocol",
     "TakeoverSignature",
     "TechFingerprintPlugin",
     "TechFingerprintResult",
     "TlsDeepAuditPlugin",
     "TlsHandshakeSnapshot",
+    "WebAppSurfacePlugin",
     "WildcardFilter",
     "build_default_plugins",
     "build_soft404_baseline",
@@ -105,7 +118,9 @@ __all__ = [
     "is_soft_404_match",
     "is_valid_sourcemap_json",
     "match_takeover_provider",
+    "parse_csp_weaknesses",
     "parse_nuclei_jsonl",
+    "parse_set_cookie_missing_flags",
     "resolve_default_nuclei_config",
     "scan_js_for_secrets",
     "validate_safe_nuclei_config",

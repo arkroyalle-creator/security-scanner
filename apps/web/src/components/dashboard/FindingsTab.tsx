@@ -32,6 +32,7 @@ import {
   deleteFindingComment,
   exportDomainFindings,
   getFindingDetail,
+  getFindingMarkdownReport,
   listDomainFindings,
   listFindingComments,
   listOrgMembers,
@@ -100,6 +101,9 @@ export function FindingsTab({ credentials, domains }: FindingsTabProps) {
   >(null);
   const [savingTriage, setSavingTriage] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
+  const [copyingMarkdown, setCopyingMarkdown] = useState(false);
+  const [copiedMarkdown, setCopiedMarkdown] = useState(false);
+  const markdownTimerRef = useRef<number | null>(null);
 
   // Assignment & Remediation Comments state
   const [savingAssignee, setSavingAssignee] = useState(false);
@@ -156,6 +160,9 @@ export function FindingsTab({ credentials, domains }: FindingsTabProps) {
     return () => {
       if (assigneeTimerRef.current !== null) {
         window.clearTimeout(assigneeTimerRef.current);
+      }
+      if (markdownTimerRef.current !== null) {
+        window.clearTimeout(markdownTimerRef.current);
       }
     };
   }, []);
@@ -445,6 +452,37 @@ export function FindingsTab({ credentials, domains }: FindingsTabProps) {
       window.setTimeout(() => setCopiedCode(false), 1800);
     } catch {
       // Ignore if clipboard API is unavailable.
+    }
+  }
+
+  async function handleCopyBountyMarkdown() {
+    if (!activeFinding) return;
+    setCopyingMarkdown(true);
+    setDrawerError(null);
+    try {
+      const markdown = await getFindingMarkdownReport(
+        credentials.organizationId,
+        activeFinding.id,
+        credentials,
+      );
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(markdown);
+      }
+      setCopiedMarkdown(true);
+      if (markdownTimerRef.current !== null) {
+        window.clearTimeout(markdownTimerRef.current);
+      }
+      markdownTimerRef.current = window.setTimeout(() => {
+        setCopiedMarkdown(false);
+      }, 2500);
+    } catch (err) {
+      setDrawerError(
+        err instanceof Error
+          ? err
+          : new Error("Failed to export finding Markdown report."),
+      );
+    } finally {
+      setCopyingMarkdown(false);
     }
   }
 
@@ -867,6 +905,36 @@ export function FindingsTab({ credentials, domains }: FindingsTabProps) {
                   error={drawerError}
                   onDismiss={() => setDrawerError(null)}
                 />
+              )}
+
+              {activeFinding && (
+                <div className="flex flex-wrap items-center justify-end">
+                  <button
+                    type="button"
+                    disabled={copyingMarkdown}
+                    onClick={() => void handleCopyBountyMarkdown()}
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors disabled:opacity-50 ${
+                      copiedMarkdown
+                        ? "border-emerald-400/60 bg-emerald-500/20 text-emerald-200"
+                        : "border-amber-500/40 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25"
+                    }`}
+                  >
+                    {copyingMarkdown ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : copiedMarkdown ? (
+                      <Check className="h-3.5 w-3.5" />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5" />
+                    )}
+                    <span>
+                      {copyingMarkdown
+                        ? dict.findingsCollab.copyingBountyMarkdown
+                        : copiedMarkdown
+                          ? dict.findingsCollab.copiedBountyMarkdown
+                          : dict.findingsCollab.copyBountyMarkdown}
+                    </span>
+                  </button>
+                </div>
               )}
 
               {drawerLoading && !activeFinding ? (

@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 ApiKeyScope = Literal[
     "scans:trigger",
+    "scans:write",
     "scans:read",
     "findings:read",
     "findings:write",

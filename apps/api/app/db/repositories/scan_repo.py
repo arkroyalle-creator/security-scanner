@@ -1,12 +1,16 @@
 """Tenant-scoped scan jobs, findings, and assets repository (INV-02)."""
 
+from dataclasses import dataclass
 from datetime import UTC, datetime
+from decimal import Decimal
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.asset import Asset
+from app.models.domain import Domain
 from app.models.finding import Finding
 from app.models.finding_event import FindingEvent
 from app.models.scan_job import ScanJob
@@ -310,3 +314,153 @@ async def list_persistent_open_findings_for_scan(
     )
     items = list((await session.execute(rows_stmt)).scalars().all())
     return (items, total_count)
+
+
+@dataclass(frozen=True)
+class ImportedFindingSpec:
+    """Validated, INV-06-redacted finding record ready for tenant-scoped upsert."""
+
+    fingerprint: str
+    normalized_target: str
+    plugin_id: str
+    title: str
+    severity: str
+    cvss_score: Decimal | None
+    cwe_id: str | None
+    owasp_category: str | None
+    evidence: dict[str, Any]
+    remediation_summary: str | None
+
+
+async def create_imported_scan_job(
+    session: AsyncSession,
+    organization_id: UUID,
+    *,
+    domain_id: UUID,
+    trigger_type: str,
+    source: str,
+    engagement_ref: str | None,
+    score: int,
+    findings_summary: dict[str, Any],
+    completed_at: datetime,
+) -> ScanJob:
+    """Insert a completed scan_job representing an authorized external import (INV-02)."""
+    job = ScanJob(
+        organization_id=organization_id,
+        domain_id=domain_id,
+        trigger_type=trigger_type,
+        source=source,
+        engagement_ref=engagement_ref,
+        status="completed",
+        score=score,
+        findings_summary=findings_summary,
+        started_at=completed_at,
+        completed_at=completed_at,
+    )
+    session.add(job)
+    await session.flush()
+    await session.refresh(job)
+    return job
+
+
+async def upsert_imported_findings(
+    session: AsyncSession,
+    organization_id: UUID,
+    *,
+    domain_id: UUID,
+    scan_id: UUID,
+    actor_user_id: UUID | None,
+    items: list[ImportedFindingSpec],
+    score: int,
+    observed_at: datetime,
+) -> int:
+    """Idempotently upsert imported findings, emit FindingEvents, and update domain score."""
+    if items:
+        fingerprints = [item.fingerprint for item in items]
+        existing_rows = list(
+            (
+                await session.execute(
+                    select(Finding).where(
+                        Finding.organization_id == organization_id,
+                        Finding.domain_id == domain_id,
+                        Finding.fingerprint.in_(fingerprints),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        existing_by_fp = {row.fingerprint: row for row in existing_rows}
+
+        for spec in items:
+            existing = existing_by_fp.get(spec.fingerprint)
+            if existing is not None:
+                prev_status = existing.status
+                existing.last_scan_id = scan_id
+                existing.last_seen_at = observed_at
+                existing.evidence = spec.evidence
+                if spec.remediation_summary:
+                    existing.remediation_summary = spec.remediation_summary
+                if existing.status == "fixed":
+                    existing.status = "open"
+                    existing.resolved_at = None
+                    session.add(
+                        FindingEvent(
+                            organization_id=organization_id,
+                            finding_id=existing.id,
+                            scan_job_id=scan_id,
+                            event_type="reopened",
+                            actor_user_id=actor_user_id,
+                            previous_status=prev_status,
+                            new_status="open",
+                            note="Reopened via authorized external scan import.",
+                        )
+                    )
+            else:
+                finding = Finding(
+                    organization_id=organization_id,
+                    domain_id=domain_id,
+                    first_scan_id=scan_id,
+                    last_scan_id=scan_id,
+                    fingerprint=spec.fingerprint,
+                    normalized_target=spec.normalized_target,
+                    plugin_id=spec.plugin_id,
+                    title=spec.title,
+                    severity=spec.severity,
+                    status="open",
+                    cvss_score=spec.cvss_score,
+                    cwe_id=spec.cwe_id,
+                    owasp_category=spec.owasp_category,
+                    evidence=spec.evidence,
+                    remediation_summary=spec.remediation_summary,
+                    first_seen_at=observed_at,
+                    last_seen_at=observed_at,
+                )
+                session.add(finding)
+                await session.flush()
+                session.add(
+                    FindingEvent(
+                        organization_id=organization_id,
+                        finding_id=finding.id,
+                        scan_job_id=scan_id,
+                        event_type="detected",
+                        actor_user_id=actor_user_id,
+                        previous_status=None,
+                        new_status="open",
+                        note="Imported from authorized external security report.",
+                    )
+                )
+
+    domain = (
+        await session.execute(
+            select(Domain).where(
+                Domain.organization_id == organization_id,
+                Domain.id == domain_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if domain is not None:
+        domain.last_security_score = score
+
+    await session.flush()
+    return len(items)

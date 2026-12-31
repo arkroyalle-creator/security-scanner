@@ -33,6 +33,7 @@ interface ApiKeysTabProps {
 
 const ALL_SCOPES: readonly ApiKeyScope[] = [
   "scans:trigger",
+  "scans:write",
   "scans:read",
   "findings:read",
   "findings:write",

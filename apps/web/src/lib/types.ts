@@ -117,11 +117,16 @@ export interface FindingsSummary {
   [key: string]: number | undefined;
 }
 
+export type ScanSource = "scanner" | "import_sarif" | "import_nuclei";
+export type ScanImportFormat = "sarif" | "nuclei_jsonl";
+
 export interface ScanJobRecord {
   id: string;
   organization_id: string;
   domain_id: string;
   trigger_type: string;
+  source?: ScanSource | string;
+  engagement_ref?: string | null;
   status: ScanStatus | string;
   score: number | null;
   findings_summary: FindingsSummary;
@@ -179,6 +184,26 @@ export interface SignedReportLinkResponse {
   download_url: string;
   expires_at: string;
   ttl_seconds: number;
+}
+
+export interface ScanImportRequest {
+  domain_id: string;
+  format: ScanImportFormat;
+  payload: string;
+  engagement_ref?: string | null;
+  authorization_attestation: boolean;
+}
+
+export interface ScanImportResponse {
+  scan_id: string;
+  domain_id: string;
+  source: "import_sarif" | "import_nuclei";
+  engagement_ref: string | null;
+  imported_count: number;
+  deduplicated_count: number;
+  security_score: number;
+  security_grade: string;
+  findings_summary: Record<string, number>;
 }
 
 export type FindingSeverity = "critical" | "high" | "medium" | "low" | "info";
@@ -418,6 +443,7 @@ export interface DomainTrendsResponse {
 
 export type ApiKeyScope =
   | "scans:trigger"
+  | "scans:write"
   | "scans:read"
   | "findings:read"
   | "findings:write"
